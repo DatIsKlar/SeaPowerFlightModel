@@ -8,8 +8,7 @@ namespace AutoTOT
 {
     internal static partial class FlightTime
     {
-        // Game-side names resolved by reflection, named once because a typo in any copy fails silently as "method not
-        // found".
+        // Game member names resolved by reflection. Named once, because a typo fails silently as "method not found".
         internal const string MissileSimulatorType = "SeaPower.MissileSimulator";
         internal const string ThrustMethodName = "CalculateThrustOverTime";
         internal const string DragMethodName = "CalculateDrag";
@@ -18,9 +17,9 @@ namespace AutoTOT
         internal const string AltitudeNodesMethodName = "BuildAltitudeNodes";
         internal const int AltitudeNodesParameterCount = 6;
 
-        // AmmunitionParameters fields that do not exist on the public branch. Mono faults a method reading a
-        // missing field when it compiles the method, before any guard inside can run, so both are read by
-        // reflection (as LauncherFacts reads WeaponParameters._automatic). Null on public.
+        // AmmunitionParameters fields missing on the public branch. Mono faults a method that reads a missing field
+        // when it compiles it, before any guard can run, so both are read by reflection (as LauncherFacts reads
+        // WeaponParameters._automatic). Null on public.
         internal static readonly FieldInfo BallisticLoftField =
             typeof(AmmunitionParameters).GetField("_ballisticLoft", BindingFlags.Public | BindingFlags.Instance);
         internal static readonly FieldInfo OptimizeLoftAltField =
@@ -28,9 +27,9 @@ namespace AutoTOT
         private static bool _ballisticLoftMissWarned;
 
         /// <summary>
-        /// <c>ap._ballisticLoft</c>. Reached only once the integrator has bound, which needs the newer game
-        /// build, so a null field means a game update renamed it: said once, and read as false, flying a
-        /// ballistic lofter as an ordinary one.
+        /// <c>ap._ballisticLoft</c>. Only read after the integrator has bound (newer game builds), so a null field
+        /// means a game update renamed it. Warned once and read as false, which flies a ballistic lofter as an
+        /// ordinary one.
         /// </summary>
         private static bool BallisticLoftOf(AmmunitionParameters ap)
         {
@@ -51,19 +50,17 @@ namespace AutoTOT
         private static bool _simIsBeta;
 
         /// <summary>
-        /// Which game branch the integrator bound against. Recorded with every corpus entry: the
-        /// two branches expose different simulation surfaces, so a round captured on one is not
-        /// necessarily reproducible on the other.
+        /// Which game branch the integrator bound against. Stored with every corpus entry, because the branches
+        /// expose different simulation code and a round from one may not replay on the other.
         /// </summary>
         internal static bool SimIsBeta { get { EnsureSimLookup(); return _simIsBeta; } }
 
         private static MethodInfo _thrustMethod;
         private static MethodInfo _dragMethod;
 
-        // The integrator calls these two once per 0.1 s step, tens of thousands of calls on a long flight.
-        // MethodInfo.Invoke boxes every argument; a bound delegate does not. The MethodInfo lookup still
-        // finds the method (signatures differ by branch), and these are bound from it. Null when binding
-        // fails, in which case Invoke runs.
+        // Called once per 0.1 s step each: tens of thousands of calls on a long flight. MethodInfo.Invoke boxes
+        // every argument; a bound delegate does not. The MethodInfo lookup still finds the method (signatures
+        // differ by branch), and these are bound from it. Null if binding fails; Invoke runs instead.
         private delegate float ThrustFn(AmmunitionParameters ap, bool isAirLaunched,
                                         float timeSinceLaunch, float timeWindow);
         private delegate float DragFn(float altitude, float velocity, float time, float pitch,
@@ -99,9 +96,8 @@ namespace AutoTOT
 
                     if (_simIsBeta)
                     {
-                        // Exact signatures, public or not. The integrator passes arguments of exactly these
-                        // types, so a method matched on name and arity alone (an overload a game update adds)
-                        // would bind and then throw on every step.
+                        // Exact signatures, public or not. Matching on name and arity alone could bind an overload
+                        // a game update added, which would then throw on every step.
                         const BindingFlags AnyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
                         _thrustMethod = ms.GetMethod(ThrustMethodName, AnyStatic, null, new Type[]
                         { typeof(AmmunitionParameters), typeof(bool), typeof(float), typeof(float) }, null);
@@ -119,12 +115,12 @@ namespace AutoTOT
                             typeof(float), typeof(float)
                         }, null);
 
-                        // BuildAltitudeNodes is not bound: the model carries its own copy (FlightTime.AltitudeNodes.cs),
-                        // since 0.9.0's version needs Unity native buffers. It still needs LoftCap above.
+                        // BuildAltitudeNodes is not bound. Since 0.9.0 it needs Unity native buffers, so the model has
+                        // its own copy (FlightTime.AltitudeNodes.cs). That copy still needs LoftCap above.
                         BindFastPath();
 
-                        // A miss changes the altitude law lofting rounds are flown on, and the sim-init line that
-                        // would name it is verbose-only. Said once, ungated.
+                        // A miss changes the altitude law for lofting rounds, and the sim-init line that names it is
+                        // verbose-only. So warn once, ungated.
                         if (_optimalLoftMethod == null || _loftCapMethod == null)
                             Bootstrap.Log.LogWarning(
                                 "[AutoTOT] estimator: beta branch detected, but " +
@@ -142,9 +138,9 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Report which estimator the integrator bound to, once per session regardless of VerboseLog: on the
-        /// public branch it binds nothing and every flight time silently comes from <c>MaxRangePrecise</c>.
-        /// Correct, but invisible in a log taken with verbose logging off, which is how performance runs are taken.
+        /// Report which estimator the integrator bound to, once per session, whatever VerboseLog says. On the
+        /// public branch it binds nothing and every flight time quietly comes from <c>MaxRangePrecise</c>. That is
+        /// correct, but invisible in a non-verbose log, which is how performance runs are taken.
         /// </summary>
         private static void LogEstimatorBinding()
         {
@@ -155,8 +151,8 @@ namespace AutoTOT
                 Bootstrap.Log.LogInfo(
                     $"[AutoTOT] estimator: integrator ACTIVE ({branch} branch, " +
                     $"fastPath {(_thrustFn != null && _dragFn != null)})");
-                // Without drag the setup declines every kinematic round (FlightTime.Integrator.cs), so "ACTIVE"
-                // alone would hide that only cruise missiles are being integrated.
+                // Without drag, setup declines every kinematic round (FlightTime.Integrator.cs). "ACTIVE" alone
+                // would hide that only cruise missiles are integrated.
                 if (_dragMethod == null)
                     Bootstrap.Log.LogWarning(
                         $"[AutoTOT] estimator: {DragMethodName} did not bind, so every rocket-motor (kinematic) " +
@@ -175,9 +171,8 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Bind the per-step thrust and drag calls to typed delegates. Purely a performance step:
-        /// binding preserves the signature exactly, and a failure is not fatal, since the integrator
-        /// falls back to invoking the MethodInfo.
+        /// Bind the per-step thrust and drag calls to typed delegates. Performance only: the signature is
+        /// unchanged, and on failure the integrator invokes the MethodInfo instead.
         /// </summary>
         private static void BindFastPath()
         {

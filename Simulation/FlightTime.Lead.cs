@@ -3,19 +3,19 @@ using UnityEngine;
 namespace AutoTOT
 {
     /// <summary>
-    /// The point the game measures a round's distance-keyed stage switches to.
+    /// The point the game measures a round's stage-switch distances to.
     ///
-    /// <c>MaintainHeight.takeAction</c> tests the terminal, final-flight and sea-skimming boundaries and the
-    /// seeker switch-on against the flat distance to <c>_targetInterceptPosition</c> (Missile.cs:374-376),
-    /// and <c>Waypoint.UpdateAndGetActiveWaypoint</c> completes legs against the same point. That point is
-    /// the target the missile believes in, led by the velocity it believes
-    /// (<c>CalculateInterceptAimPoint</c>, Missile.cs:2427-2468); a round without launcher guidance
-    /// dead-reckons it from ToBearing entry at the reported velocity, so a ship whose float32 rounding moves
-    /// it slower than it reports is overtaken and the switch comes early.
+    /// <c>MaintainHeight.takeAction</c> tests the terminal, final-flight and sea-skimming boundaries, and the
+    /// seeker switch-on, against the flat distance to <c>_targetInterceptPosition</c> (Missile.cs:374-376).
+    /// <c>Waypoint.UpdateAndGetActiveWaypoint</c> completes legs against the same point. It is the target the
+    /// missile believes in, led by the velocity it believes in (<c>CalculateInterceptAimPoint</c>,
+    /// Missile.cs:2427-2468). A round without launcher guidance dead-reckons it from ToBearing entry at the
+    /// reported velocity. If float32 rounding makes the ship slower than it reports, the estimate runs ahead
+    /// and the switch comes early.
     ///
-    /// Every input is known at the point of fire. The game's random terms (INS drift, aim deviation, the
-    /// seeker's estimate once locked) are left out because a planner cannot know them. Plain arithmetic
-    /// except the drag call, which uses the step loop's binding so the lab and the game run the same code.
+    /// Every input is known at the point of fire. The game's random terms (INS drift, aim error, the locked
+    /// seeker's estimate) are left out because a planner cannot know them. Plain arithmetic, except the drag
+    /// call, which uses the step loop's binding so the lab and the game run the same code.
     /// </summary>
     internal static partial class FlightTime
     {
@@ -23,24 +23,23 @@ namespace AutoTOT
         internal enum SwitchTarget : byte
         {
             /// <summary>
-            /// Flat range to the predicted ship; the struct default, so a capture that omits the field
-            /// replays as before. Setup also picks it for an air target (semi-active homers measure to the
-            /// target itself), a <c>ForceDirectPoint</c> round (Missile.cs:2441-2445), and when the game's
-            /// drag method did not bind.
+            /// Flat range to the predicted ship. The default, so a capture without the field replays as before.
+            /// Setup also picks it for an air target (semi-active homers measure to the target itself), a
+            /// <c>ForceDirectPoint</c> round (Missile.cs:2441-2445), and when the drag method did not bind.
             /// </summary>
             ShipCentre = 0,
-            /// <summary>A launcher-guided round. <c>OnUpdateEveryFrame</c> refreshes <c>_lostGuidanceTime</c>
-            /// while guidance holds (Missile.cs:1942-2027), so <c>CalcEstimatedTargetPosition</c> reads the
-            /// true position; the lead still uses the reported velocity.</summary>
+            /// <summary>A launcher-guided round. While guidance holds, <c>OnUpdateEveryFrame</c> refreshes
+            /// <c>_lostGuidanceTime</c> (Missile.cs:1942-2027), so <c>CalcEstimatedTargetPosition</c> reads the
+            /// true position. The lead still uses the reported velocity.</summary>
             Tracked = 1,
-            /// <summary>Every other round: the target at ToBearing entry, advanced at the reported
-            /// velocity (Missile.cs:2729-2731), until the seeker locks and the known position becomes
-            /// the seeker's estimate of the real ship (Missile.cs:2699-2709).</summary>
+            /// <summary>Every other round: the target at ToBearing entry, advanced at the reported velocity
+            /// (Missile.cs:2729-2731). Once the seeker locks, the known position is the seeker's estimate of the
+            /// real ship (Missile.cs:2699-2709).</summary>
             DeadReckoned = 2,
         }
 
-        /// <summary>Setup's choice of <see cref="SwitchTarget"/>, as a pure function so the lab derives
-        /// an older capture's value by the same rule.</summary>
+        /// <summary>Setup's choice of <see cref="SwitchTarget"/>. A pure function, so the lab derives an
+        /// older capture's value by the same rule.</summary>
         internal static SwitchTarget ResolveSwitchTarget(bool airTarget, bool forceDirectPoint,
                                                          bool launcherGuided, bool dragBound)
         {
@@ -49,11 +48,10 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// The range inside which a dead-reckoning round's seeker can lock, or 0 when it never can
-        /// (no seeker). Lock needs an echo, which is a slant-range test against the seeker's own range
-        /// (<c>ActiveRadarSeeker.isInRange</c>); for a round without launcher guidance the seeker is
-        /// switched on only when the round takes the terminal branch (Missile.cs:569), so the step
-        /// loop also requires the terminal phase to have started.
+        /// Range inside which a dead-reckoning round's seeker can lock; 0 if it never can (no seeker). Lock
+        /// needs an echo: a slant-range test against the seeker's range (<c>ActiveRadarSeeker.isInRange</c>).
+        /// Without launcher guidance, the seeker only switches on in the terminal branch (Missile.cs:569), so
+        /// the step loop also requires the terminal phase.
         /// </summary>
         internal static float ResolveSeekerLockRange(bool unguided, float activeRange, float passiveRange)
         {
@@ -63,13 +61,12 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Missile.CalculateLeadInterceptPoint (Missile.cs:2603-2636): the time after which the known
-        /// target, moving at <paramref name="knownVel"/>, meets the round. Returns -1 when either
-        /// quadratic has no positive root; the game then leaves <c>_targetInterceptPosition</c> where
-        /// it was, and so does the caller.
+        /// Missile.CalculateLeadInterceptPoint (Missile.cs:2603-2636): the time until the known target, moving
+        /// at <paramref name="knownVel"/>, meets the round. -1 when either quadratic has no positive root; the
+        /// game then leaves <c>_targetInterceptPosition</c> unchanged, and so does the caller.
         /// </summary>
-        /// <param name="pitchDeg">The round's flight-path pitch, climb positive. Only the altitude term
-        /// reads it, and only above 1 u over the target.</param>
+        /// <param name="pitchDeg">Flight-path pitch, climb positive. Only the altitude term reads it, and only
+        /// more than 1 u above the target.</param>
         internal static float LeadInterceptTime(Vector3 pos, float speedKn, float travelledFlatU,
                                                 Vector3 knownTgt, Vector3 knownVel, float maxVelKn,
                                                 float loftAltU, float finalAngleDeg, float pitchDeg,
@@ -94,7 +91,7 @@ namespace AutoTOT
             float above = pos.y - knownTgt.y;
             if (above > 1f && finalAngleDeg > 0.001f)
             {
-                // The game takes the dive angle off the velocity vector, asin(-vy / |v|); the model's
+                // The game takes the dive angle from the velocity vector, asin(-vy / |v|). The model's
                 // velocity lies along its pitch, so that is -pitch.
                 float diveDeg = -pitchDeg;
                 float f = Mathf.Clamp(finalAngleDeg - Mathf.Max(diveDeg, 0f), 0f, finalAngleDeg) *
@@ -105,8 +102,8 @@ namespace AutoTOT
         }
 
 #if AUTOTOT_OFFLINE
-        /// <summary>Offline entry for tools/lab's leadcheck, which needs the drag binding bound first,
-        /// exactly as SolveOffline does. Exists only in the AUTOTOT_OFFLINE build.</summary>
+        /// <summary>Offline entry for tools/lab leadcheck. Binds drag first, as SolveOffline does.
+        /// AUTOTOT_OFFLINE build only.</summary>
         internal static float LeadInterceptTimeOffline(Vector3 pos, float speedKn, float travelledFlatU,
                                                        Vector3 knownTgt, Vector3 knownVel, float maxVelKn,
                                                        float loftAltU, float finalAngleDeg, float pitchDeg,
@@ -144,10 +141,10 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Missile.DragCorrectedAvgSpeed (Missile.cs:2638-2654): the mean of the round's speed now and
-        /// its speed after coasting for the intercept time under <c>CalculateDrag</c> taken once, at
-        /// the middle of the descent. For a non-kinematic round the drag factor is -1, so the "drag"
-        /// is negative and the average sits above the current speed.
+        /// Missile.DragCorrectedAvgSpeed (Missile.cs:2638-2654): the mean of the round's speed now and after
+        /// coasting for the intercept time, with <c>CalculateDrag</c> taken once at mid-descent. For a
+        /// non-kinematic round the drag factor is -1, so "drag" is negative and the average is above the
+        /// current speed.
         /// </summary>
         private static float DragCorrectedAvgSpeed(float speedU, float speedKn, float interceptTime,
                                                    float loftAltU, float finalAngleDeg,
@@ -170,9 +167,9 @@ namespace AutoTOT
             return (speedU + endKn * GameUnits.KnotsToUnityPerSecond) * 0.5f;
         }
 
-        /// <summary>MissileSimulator.CalculateDrag for one second at zero pitch with the motor off, the
-        /// call DragCorrectedAvgSpeed makes. Through the step loop's binding; setup does not select a
-        /// lead target unless one of the two bound.</summary>
+        /// <summary>MissileSimulator.CalculateDrag for one second at zero pitch, motor off (the call
+        /// DragCorrectedAvgSpeed makes). Uses the step loop's binding; setup only picks a lead target if one of
+        /// the two bound.</summary>
         private static float LeadDrag(float altitude, float velocityU, float dragFactor,
                                       float targetAltitude, float liftFactor, float stallKn)
         {

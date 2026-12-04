@@ -10,10 +10,10 @@ namespace AutoTOT.Lab
             System.Environment.GetEnvironmentVariable("AUTOTOT_LAUNCH_PHASE_RECORDED") == "1";
 
         /// <summary>
-        /// The flight time at which the round left the Launch state, from the outcome's StageEvents
-        /// ("time:Launch>ToBearing:..." entries separated by ';'). The game ends Launch on a per-frame clock, so at 10x it
-        /// leaves 0.19 to 0.33 s after InitialFlightPhaseDuration and at 2x 0.03 to 0.06 s. False when the capture has no
-        /// such event, which keeps the capture's own value.
+        /// The flight time when the round left the Launch state, from the outcome's StageEvents
+        /// ("time:Launch>ToBearing:..." entries, ';'-separated). The game ends Launch on a per-frame clock: at 10x
+        /// 0.19 to 0.33 s after InitialFlightPhaseDuration, at 2x 0.03 to 0.06 s. False when there is no such event;
+        /// the capture keeps its own value.
         /// </summary>
         private static bool RecordedLaunchPhase(Dictionary<string, string> r, out float seconds)
         {

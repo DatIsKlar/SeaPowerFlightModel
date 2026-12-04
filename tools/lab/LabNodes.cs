@@ -48,8 +48,8 @@ namespace AutoTOT.Lab
             int recorded = 0, recordedExact = 0, recordedClose = 0, recordedDeclined = 0;
             double recordedWorst = 0;
             var recordedSamples = new List<string>();
-            // The same rebuilt inputs through the game's own method, where the DLL has it: if port and game agree on
-            // a capture, a difference to its stored nodes comes from rebuilding the inputs, not from the port.
+            // The same rebuilt inputs through the game's method, where the DLL has it. If port and game agree, any
+            // difference from the stored nodes comes from rebuilding the inputs, not from the port.
             var sameInputs = reference == null ? null : new AltitudeNodeCheck(reference);
             var lofters = new Dictionary<string, AmmunitionParameters>();
             foreach (string file in Directory.GetFiles(dir, "*.solveinput").OrderBy(f => f, StringComparer.Ordinal))
@@ -122,8 +122,8 @@ namespace AutoTOT.Lab
             Console.WriteLine(random.Summary("fuzz"));
             foreach (string s in random.Samples) Console.WriteLine("  " + s);
 
-            // Judged on port against game. Against the stored nodes the lab's rebuilt ammunition is only as exact as
-            // the capture, which for older captures (yj-20 above all) it is not.
+            // Judged on port vs game. Against the stored nodes, the rebuilt ammo is only as exact as the capture,
+            // which for older captures (yj-20 above all) is not exact.
             bool clean = sameInputs.Exact == sameInputs.Cases && grid.Exact + grid.PortDeclined == grid.Cases &&
                          random.Exact + random.PortDeclined == random.Cases;
             return clean ? 0 : 1;

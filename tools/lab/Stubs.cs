@@ -3,13 +3,12 @@ using System;
 namespace AutoTOT
 {
     /// <summary>
-    /// The handful of ambient services the solver source touches, supplied here so the integrator
-    /// can be compiled without the mod's Unity- and BepInEx-bound half.
+    /// The few services the solver source touches, supplied here so the integrator compiles without the
+    /// mod's Unity- and BepInEx-bound half.
     ///
-    /// None of these participate in the numerical result. They are logging, two diagnostic gates
-    /// held off, a profiler counter, and a simulation clock the solve path reads only to stamp
-    /// trace lines. The step loop itself is a pure function of its SolveInput, which is precisely
-    /// what makes this substitution safe.
+    /// None affects the result: logging, two diagnostic gates (off), a profiler counter, and a sim clock read
+    /// only to stamp trace lines. The step loop is a pure function of its SolveInput, which is what makes this
+    /// safe.
     /// </summary>
     internal static class Bootstrap
     {
@@ -27,8 +26,8 @@ namespace AutoTOT
 
     internal static class Coordinator
     {
-        // Both diagnostic gates stay off: the lab reports its own comparison rather than the
-        // in-game traces, and a per-step trace would swamp a sweep.
+        // Both diagnostic gates stay off: the lab prints its own comparison, and a per-step trace would swamp a
+        // sweep.
         internal static bool TraceFlightModel;
         internal static bool VerboseLog;
     }

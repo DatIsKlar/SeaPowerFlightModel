@@ -6,8 +6,8 @@ using UnityEngine;
 namespace AutoTOT
 {
     /// <summary>
-    /// How long an aircraft needs to reach a commanded altitude, by stepping the game's own pitch logic. Written for
-    /// descent, the direction a launch envelope needs: an aircraft above its weapon's launch band must come down first.
+    /// How long an aircraft takes to reach a commanded altitude, by stepping the game's own pitch logic. Built for
+    /// descent: an aircraft above its weapon's launch band must come down first.
     ///
     /// The vertical answer is <c>FixedWingFlightPhysics.GetDesiredPitch()</c>, a limit times a proximity taper:
     ///
@@ -17,16 +17,15 @@ namespace AutoTOT
     ///   pitch -> limit * taper, rate-limited by _maxTurnRates.x
     ///   verticalRate = TAS * sin(pitch)
     ///
-    /// then tightened near the target by a G-limited pull-out term built from _maxG / _minG; in combat the
-    /// game uses the combat pitch pair. Climb is energy-limited (thrust, drag, air density) and not
-    /// implemented, since GetMaxClimbPitch needs the private _dragPower; descent is only parameter-limited.
+    /// Near the target, a G-limited pull-out term from _maxG / _minG tightens it. In combat the game uses the
+    /// combat pitch pair. Climb is energy-limited (thrust, drag, air density) and not implemented, because
+    /// GetMaxClimbPitch needs the private _dragPower. Descent depends only on parameters.
     ///
-    /// TAS is derived from Mach, not held in knots: aircraft hold a commanded Mach, so true airspeed changes
-    /// with altitude as the speed of sound does. The estimate runs consistently slightly slow (about 5%); the
-    /// known unmodelled term is that the game's pitch controller is a proportional loop rather than the rate
-    /// limit used here, so do not tune it out.
+    /// TAS comes from Mach, not knots: aircraft hold a commanded Mach, so true airspeed changes with altitude
+    /// as the speed of sound does. The estimate runs about 5% slow. The known cause is that the game's pitch
+    /// controller is a proportional loop, not the rate limit used here. Do not tune it out.
     ///
-    /// Pure arithmetic apart from the atmosphere lookups, matching <see cref="SubmarineAscent"/>.
+    /// Pure arithmetic apart from atmosphere lookups, like <see cref="SubmarineAscent"/>.
     /// </summary>
     internal static class AircraftDescent
     {
@@ -38,11 +37,10 @@ namespace AutoTOT
         internal struct State
         {
             public float AltitudeU;        // current, unity units, positive up
-            // Two different altitudes. GateAltU is the launch ceiling, a threshold to cross before the weapon
-            // can fire. CommandAltU is what the aircraft flies to and the only thing GetDesiredPitch tapers
-            // against; on an anti-ship strike the hardpoint does not clamp it to the ceiling
-            // (WeaponSystemHardpoint.cs:1147, the EngageSurfaceContact exclusion), so the aircraft crosses
-            // the ceiling at full pitch instead of levelling onto it.
+            // Two altitudes. GateAltU is the launch ceiling: cross it and the weapon can fire. CommandAltU is
+            // where the aircraft flies to, and the only thing GetDesiredPitch tapers against. On an anti-ship
+            // strike the hardpoint does not clamp it to the ceiling (WeaponSystemHardpoint.cs:1147, the
+            // EngageSurfaceContact exclusion), so the aircraft crosses the ceiling at full pitch.
             public float GateAltU;         // launch ceiling, the altitude to get below
             public float CommandAltU;      // the aircraft's own commanded altitude, drives the taper
             public float Mach;             // held constant; TAS follows the atmosphere
@@ -55,10 +53,10 @@ namespace AutoTOT
 
         /// <summary>
         /// Seconds to descend below <see cref="State.GateAltU"/>, the launch ceiling. False when the seed is
-        /// unusable or the aircraft makes no progress; a climb request returns false rather than a wrong answer.
+        /// unusable or the aircraft makes no progress. A climb request returns false, not a wrong answer.
         ///
-        /// <para><paramref name="trace"/> collects a sampled profile for the envelope-sim diagnostic. Pass null on any
-        /// per-frame path.</para>
+        /// <para><paramref name="trace"/> collects a sampled profile for the envelope-sim diagnostic. Pass null
+        /// on any per-frame path.</para>
         /// </summary>
         internal static bool TryEstimate(State s, out float seconds, StringBuilder trace)
         {
@@ -66,8 +64,8 @@ namespace AutoTOT
             if (!GameMath.IsFinite(s.AltitudeU) || !GameMath.IsFinite(s.GateAltU) || !GameMath.IsFinite(s.CommandAltU) || s.Mach <= 0f ||
                 s.PitchRateDeg <= 0f || s.DescentLimitDeg <= 0f || s.ThresholdAltU <= 0f) return false;
             if (s.GateAltU >= s.AltitudeU) return false;     // already inside the band
-            // Commanded no lower than the ceiling: the aircraft never gets under the gate on its own, like a
-            // submarine parked above its launch depth.
+            // Commanded no lower than the ceiling: the aircraft never gets under the gate, like a submarine
+            // parked above its launch depth.
             if (s.CommandAltU >= s.GateAltU) return false;
 
             float alt = s.AltitudeU, pitch = s.PitchDeg, t = 0f, nextSample = 0f;
@@ -79,14 +77,13 @@ namespace AutoTOT
                 float err = s.CommandAltU - alt;               // negative while descending
 
                 float taper = Mathf.Clamp(err / s.ThresholdAltU, -1f, 1f);
-                // Read once per step: only the pitch moves before the rate integration below, so a second
-                // call returns the same number.
+                // Read once per step; only pitch changes before the rate integration below.
                 float tasU = TrueAirspeedU(s.Mach, alt);
                 float vsp = (float)Math.Sin(pitch * Math.PI / 180.0) * tasU;
 
-                // G-limited pull-out: as the time left to the target approaches the time needed to
-                // arrest the descent, the taper is overridden so the aircraft levels off early, and
-                // past that it commands a climb. This is what stops it flying through the altitude.
+                // G-limited pull-out: as the time left nears the time needed to stop the descent, the taper is
+                // overridden so the aircraft levels off early; past that it commands a climb. This stops it
+                // flying through the altitude.
                 if (Math.Abs(vsp) > 1e-6f)
                 {
                     float n6 = vsp * GameUnits.MetersPerUnity / 9.8f;                    // s to arrest at 1g

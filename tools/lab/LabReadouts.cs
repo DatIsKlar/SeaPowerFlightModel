@@ -28,8 +28,8 @@ namespace AutoTOT.Lab
                 if (!r.ContainsKey("GameTooltipEst")) { withoutFields++; continue; }
                 string label = r.GetValueOrDefault("Label", Path.GetFileNameWithoutExtension(resultFile));
 
-                // The score command's exclusions that do not depend on a replay: each makes a round unfair to
-                // score rather than merely inaccurate.
+                // The score command's replay-free exclusions: each makes a round unfair to score, not just
+                // inaccurate.
                 string maneuver = TargetManeuverReason(r);
                 string reason =
                     !B(r, "Arrived")   ? $"no arrival ({F(r, "FinalRangeM"):F0} m out)"
@@ -44,9 +44,9 @@ namespace AutoTOT.Lab
                           F(r, "GameTooltipEst"), F(r, "GameAttackLineEst")));
             }
 
-            // A missile group arrives together, so each member's flight includes its wait for the formation and
-            // only the last round fired is comparable with a single-round readout. Clustered as the score
-            // command does: label, run and a shared impact time. A group of one flies alone and is kept.
+            // A missile group arrives together, so each member's flight includes its wait for the formation. Only
+            // the last round fired compares with a single-round readout. Clustered like score: label, run, shared
+            // impact time. A group of one flies alone and is kept.
             foreach (var salvo in rows.Where(q => q.Grouped)
                                       .GroupBy(q => (q.Label, q.Run, Key: (int)Math.Round(q.Impact / 2.0)))
                                       .ToList())

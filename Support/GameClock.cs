@@ -5,13 +5,12 @@ using SeaPower;
 namespace AutoTOT
 {
     /// <summary>
-    /// Branch-independent accessor for the game's sim clock. Newer builds removed <c>GameTime.time</c>
-    /// (float), which the public branch still has, so the getter is resolved once by reflection and one DLL
-    /// runs on both.
+    /// The game's sim clock, on any branch. Newer builds removed <c>GameTime.time</c> (float), which public
+    /// still has, so the getter is resolved once by reflection and one DLL runs on both.
     ///
-    /// The clock is <c>GameTime.missionElapsedTime</c> (double), not <c>simulationTime</c>: the game stamps a
-    /// weapon's <c>_launchTime</c> from <c>missionElapsedTime</c>, while <c>simulationTime</c> advances by a
-    /// physics-capped <c>fixedDeltaTime</c> and diverges under high time compression.
+    /// The clock is <c>GameTime.missionElapsedTime</c> (double), not <c>simulationTime</c>. The game stamps
+    /// <c>_launchTime</c> from <c>missionElapsedTime</c>. <c>simulationTime</c> advances by a physics-capped
+    /// <c>fixedDeltaTime</c> and drifts apart under high compression.
     /// </summary>
     internal static class GameClock
     {
@@ -28,9 +27,8 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// A weapon's launch timestamp in sim-clock seconds, read by reflection: the field is float on public
-        /// and double on newer builds, and a compile-time reference would throw on the other branch. -1 if it
-        /// cannot be resolved.
+        /// A weapon's launch time in sim seconds, read by reflection. The field is float on public and double on
+        /// newer builds; a compile-time reference would throw on the other branch. -1 if unresolved.
         /// </summary>
         public static float LaunchStamp(WeaponBase w)
         {
@@ -51,9 +49,9 @@ namespace AutoTOT
         private static bool _launchStampWarned;
 
         /// <summary>
-        /// <see cref="LaunchStamp"/>, or <paramref name="fallback"/> when the field cannot be read. Use this
-        /// wherever the stamp feeds timing: a -1 in an anchor's launch times would put the shared impact in
-        /// the past and release every held order at once. Warned once per session.
+        /// <see cref="LaunchStamp"/>, or <paramref name="fallback"/> if the field cannot be read. Use this
+        /// wherever the stamp feeds timing: a -1 in an anchor's launch times would put the shared impact in the
+        /// past and release every held order at once. Warned once per session.
         /// </summary>
         public static float LaunchStampOr(WeaponBase w, float fallback)
         {
@@ -77,9 +75,9 @@ namespace AutoTOT
             string resolved = "UNRESOLVED";
             Exception failure = null;
 
-            // Preferred: missionElapsedTime (double), the continuation of the removed float `time` and the
-            // clock _launchTime uses. Each binding is guarded: a property whose type changes (as _launchTime went
-            // from float to double) makes CreateDelegate throw, and this runs once, from SimNow.
+            // Preferred: missionElapsedTime (double), the successor of the removed float `time` and the clock
+            // _launchTime uses. Each binding is guarded: a type change (as _launchTime went float to double) makes
+            // CreateDelegate throw. Runs once, from SimNow.
             try
             {
                 PropertyInfo mel = gt.GetProperty("missionElapsedTime", F);
@@ -109,8 +107,7 @@ namespace AutoTOT
                 catch (Exception e) { _getter = null; failure = failure ?? e; }
             }
 
-            // Unresolved, SimNow reads 0 forever and nothing can be timed, so this is said whatever the verbose
-            // setting.
+            // Unresolved, SimNow reads 0 forever and nothing can be timed, so always warn.
             if (_getter == null)
                 Bootstrap.Log.LogWarning(
                     "[AutoTOT] game-clock: neither GameTime.missionElapsedTime nor GameTime.time could be read, " +

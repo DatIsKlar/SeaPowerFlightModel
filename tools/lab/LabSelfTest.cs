@@ -16,9 +16,9 @@ namespace AutoTOT.Lab
     /// </summary>
     internal static partial class Program
     {
-        /// <summary>Small invariant tests for the stage/Kappa regression fixes. These deliberately
-        /// exercise the same pure selectors used by Solve, plus both legacy dump reconstruction
-        /// paths, so failures identify the rule rather than merely moving the corpus average.</summary>
+        /// <summary>Small invariant tests for the stage and Kappa rules. They call the same pure selectors Solve
+        /// uses, plus both legacy reconstruction paths, so a failure names the broken rule instead of just moving
+        /// the corpus average.</summary>
         private static int SelfTest(string[] args)
         {
             string corpus = CorpusArg(args, 0);
@@ -28,8 +28,8 @@ namespace AutoTOT.Lab
                 const float finalAlt = 120f;
                 const float cruiseAlt = 480f;
 
-                // An explicit final stage is resolved before the unstaged fallback and retains its
-                // configured altitude. Only the kinematic/no-loft fallthrough becomes target-level.
+                // An explicit final stage is resolved before the fallback and keeps its altitude. Only the
+                // kinematic no-loft fallthrough goes to target level.
                 AssertNear("explicit final altitude",
                     FlightTime.CruiseOrFinalFlightAlt(40f, 100f, finalAlt, cruiseAlt), finalAlt);
                 AssertNear("kinematic no-loft fallthrough",
@@ -40,8 +40,8 @@ namespace AutoTOT.Lab
                                                        finalAlt, cruiseAlt), cruiseAlt);
                 Pass("explicit final-stage preservation");
 
-                // A low terminal endpoint is intentionally absent from this predicate: it cannot
-                // take ownership until remaining range reaches the Kappa boundary.
+                // A low terminal endpoint is left out of this test on purpose: it cannot take over until the
+                // remaining range reaches the Kappa boundary.
                 AssertTrue("Kappa owns altitude before boundary",
                     FlightTime.TerminalKappaOwnsAltitude(true, false, true, true,
                                                         700f, 1000f, 301f));
@@ -86,9 +86,9 @@ namespace AutoTOT.Lab
                 AssertNear("non-leader final flight height", inside[1].Alt, 0.372f);
                 Pass("waypoint route construction");
 
-                // Legacy captures resolve their loft through the game's SearchOptimalLoftAltitude. On 0.9.0 that
-                // touches MissileSimulator.Counters, a Burst shared static that only exists inside Unity, so the
-                // step can only run against a 0.8.x game DLL.
+                // Legacy captures resolve their loft through SearchOptimalLoftAltitude. On 0.9.0 that touches
+                // MissileSimulator.Counters, a Burst shared static that only exists inside Unity. So this step only
+                // runs against a 0.8.x game DLL.
                 bool legacyRan = true;
                 try { VerifyLegacyReconstruction(corpus); }
                 catch (System.Reflection.TargetInvocationException e) when (e.InnerException is TypeInitializationException)
@@ -117,15 +117,14 @@ namespace AutoTOT.Lab
         }
 
         /// <summary>
-        /// The recorded step timeline has to be a faithful generalisation of a constant step, not a
-        /// second integration path that happens to give similar answers. Two invariants say so.
-        ///
-        /// A schedule of one entry must give bit-for-bit what that constant step gives. If it does
-        /// not, the schedule branch has changed the loop rather than only its step, and every
-        /// recovered round would be scored by different code from the rest of the corpus.
-        ///
-        /// A schedule whose entries are all the same step must equal that step too, whatever times
-        /// the entries carry. That is what proves the cursor advances without disturbing anything.
+        /// The step timeline must generalise a constant step exactly, not be a second integration path with
+        /// similar answers. Two invariants:
+        /// <list type="number">
+        /// <item>A one-entry schedule gives bit-for-bit the constant-step answer. Otherwise the schedule branch
+        /// changed the loop, and recovered rounds would be scored by different code.</item>
+        /// <item>A schedule whose entries all hold the same step equals that step, whatever their times. That
+        /// proves the cursor advances without side effects.</item>
+        /// </list>
         /// </summary>
         private static void VerifyStepSchedule(string corpus)
         {
@@ -153,8 +152,8 @@ namespace AutoTOT.Lab
             FlightTime.OfflineSteps = null;
             AssertTrue("repeated-entry schedule equals the constant step", repeated.Equals(constant));
 
-            // A schedule that really does change the step must change the answer, or the branch is
-            // being skipped and every recovered round is silently replayed at its seed step.
+            // A schedule that changes the step must change the answer. Otherwise the branch is skipped and every
+            // recovered round quietly replays at its seed step.
             FlightTime.OfflineSteps = new FlightTime.OfflineStepSchedule(
                 new[] { 0f, 1f }, new[] { dt, 0.1f });
             float varied = FlightTime.SolveOffline(in input, ap, dt, out _);
@@ -204,10 +203,10 @@ namespace AutoTOT.Lab
 
         /// <summary>
         /// The scorer's flown-rail substitution rebuilds the opening attitude as
-        /// QEuler(-LaunchPitch, YawOf(LaunchHeading), 0), which is the mod's own construction. Every
-        /// capture with a rail heading carries both fields from the mod, so the rebuild has to
-        /// reproduce the recorded Att on all of them, or a substituted round replays from an attitude
-        /// no capture could contain. A quaternion and its negation are one rotation, hence |dot|.
+        /// QEuler(-LaunchPitch, YawOf(LaunchHeading), 0), the mod's own construction. Every capture with a rail
+        /// heading has both fields, so the rebuild must reproduce the recorded Att on all of them. Otherwise a
+        /// substituted round starts from an attitude no capture could hold. q and -q are the same rotation, hence
+        /// |dot|.
         /// </summary>
         private static void VerifyLaunchAttitude(string corpus)
         {

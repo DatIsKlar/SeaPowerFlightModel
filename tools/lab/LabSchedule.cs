@@ -9,28 +9,26 @@ using System.Text.RegularExpressions;
 namespace AutoTOT.Lab
 {
     /// <summary>
-    /// Each round's launch time from one ship's launchers of one weapon system, simulated from the game's own
-    /// gate order. L2 of docs/plans/open/model-and-launcher-audit.md. Pure: no Unity or game state, so a build
-    /// can move it into Support/ unchanged and the scorer and the mod then share one implementation.
+    /// Each round's launch time from one ship's launchers of one weapon system, simulated from the game's gate
+    /// order. L2 of docs/plans/open/model-and-launcher-audit.md. Pure (no Unity or game state), so it can move
+    /// into Support/ unchanged and the scorer and mod can share it.
     ///
-    /// The game rules it follows, beta decompile:
+    /// Game rules followed (beta decompile):
     ///   - ObjectBase.HandleEngageTasks (ObjectBase.cs:3718-4222) walks the ship's engage tasks in order and
-    ///     hands each one to the first usable launcher, one shot per hand-over, removing the task when its last
-    ///     shot is taken (:4212-4221). A launcher already executing a task is not usable
-    ///     (WeaponSelector.isWeaponSystemUsable).
-    ///   - The exception (:3894): a task with fewer than two shots left is not handed over while the first-choice
-    ///     launcher, one with associated sensors, is executing against the same target. The last round of an
-    ///     order then waits for that launcher. <see cref="Spec.LastRoundWaitsForFirstLauncher"/>.
-    ///   - A single-shot launcher ends its task at the launch (WeaponSystemLauncher.cs:870-872), so every round
-    ///     is a fresh hand-over, and the launcher cycle is paid again: OnRailWarmup (:689-701) and the hatch
-    ///     (:725-729).
-    ///   - Then FirerateDelay against that launcher's own last launch (:742-746) and SharedLaunchDelay against
-    ///     the ship's one timer for the system name (:747-751), which every launch resets (:845-848).
+    ///     gives each to the first usable launcher, one shot per hand-over. A task is removed after its last
+    ///     shot (:4212-4221). A launcher already running a task is not usable (WeaponSelector.isWeaponSystemUsable).
+    ///   - Exception (:3894): a task with fewer than two shots left is not handed over while the first-choice
+    ///     launcher (one with associated sensors) is firing at the same target. The order's last round waits
+    ///     for that launcher. See <see cref="Spec.LastRoundWaitsForFirstLauncher"/>.
+    ///   - A single-shot launcher ends its task at launch (WeaponSystemLauncher.cs:870-872). So every round is a
+    ///     new hand-over and pays the launcher cycle again: OnRailWarmup (:689-701) and the hatch (:725-729).
+    ///   - Then FirerateDelay against that launcher's last launch (:742-746), and SharedLaunchDelay against the
+    ///     ship's single timer for the system name (:747-751), which every launch resets (:845-848).
     ///
     /// Not modelled: salvo launchers (SalvoFireAmount above 1), launcher order by firing arc
-    /// (WeaponSelector.GetWeaponSystemsForAmmunition), and a launcher that is empty or out of arc for the
-    /// whole order. The fixed fire-to-first-round lead is the order's own StartupLead, taken as given, so this
-    /// tests cadence and queueing and nothing else.
+    /// (WeaponSelector.GetWeaponSystemsForAmmunition), and a launcher empty or out of arc for the whole order.
+    /// The fire-to-first-round lead is the order's StartupLead, taken as given. So this tests cadence and
+    /// queueing only.
     /// </summary>
     internal static class LaunchSchedule
     {
@@ -48,7 +46,7 @@ namespace AutoTOT.Lab
             /// reading, never a fitted term.</summary>
             internal double RoundOverhead;
             /// <summary>ObjectBase.cs:3894: an order's last round is not handed to another launcher while the first
-            /// launcher is executing against the same target. The game applies it only to a first-choice launcher with
+            /// launcher is firing at the same target. The game applies it only to a first-choice launcher with
             /// associated sensors; the scorer sets it per run.</summary>
             internal bool LastRoundWaitsForFirstLauncher;
         }
@@ -172,13 +170,13 @@ namespace AutoTOT.Lab
             internal double Est => Ests.Count > 0 ? Ests.Average() : 0.0;
         }
 
-        /// <summary>One scored unit: an order fired alone on its ship's system in the run, or the batch of orders that
-        /// shared it. A batch is scored as a whole because the scheduler centres a shared launch clock's rounds as one
-        /// ripple, so a single order of a pool is deliberately off centre.
+        /// <summary>One scored unit: an order fired alone on its ship's system, or the batch of orders that shared
+        /// it. A batch is scored whole because the scheduler centres a shared clock's rounds as one ripple, so one
+        /// order of a pool is off centre on purpose.
         ///
-        /// Head and Sched are centre errors measured from each order's release, so they carry any error in the
-        /// order's StartupLead. HeadRel and SchedRel measure the same centres from the unit's own first launch, which
-        /// removes the first round's lead and leaves the cadence and queueing alone.</summary>
+        /// Head and Sched are centre errors from each order's release, so they include any StartupLead error.
+        /// HeadRel and SchedRel measure from the unit's first launch, which removes the first round's lead and
+        /// leaves only cadence and queueing.</summary>
         private struct SchedScore
         {
             internal double Head, Sched, HeadRel, SchedRel, First;
@@ -199,22 +197,22 @@ namespace AutoTOT.Lab
         /// L1/L2 scorer of docs/plans/open/model-and-launcher-audit.md: every archived live-test run's recorded launch
         /// times against two launcher models, both given each order's own StartupLead.
         ///
-        /// HEAD: the scheduler as it stands, reimplemented from LauncherFacts.Compute (the ShotInterval floors),
-        /// PrepareIntent (half span, or the full span for a grouped salvo) and PoolSharedLaunchClock. It predicts an
-        /// order's mean launch offset from its release as StartupLead + ReleaseLead, or the last offset for a group.
+        /// HEAD: the current scheduler, reimplemented from LauncherFacts.Compute (ShotInterval floors), PrepareIntent
+        /// (half span, or full span for a grouped salvo) and PoolSharedLaunchClock. Predicts an order's mean launch
+        /// offset from release as StartupLead + ReleaseLead (the last offset for a group).
         /// SCHED: <see cref="LaunchSchedule.Simulate"/> over every order the ship fired on that system in the run.
         ///
-        /// The error is recorded minus predicted launch offset from the order's release, averaged over the unit's
-        /// rounds (the last round of a grouped salvo). That average is what the arrivals are centred on, so it is the
-        /// part of a schedule error that moves the time on target.
+        /// Error = recorded minus predicted launch offset from release, averaged over the unit's rounds (the last
+        /// round for a grouped salvo). Arrivals are centred on that average, so this is the part of a schedule error
+        /// that moves the time on target.
         ///
-        /// Recorded side: each round capture's LaunchTime and RegisteredSim, joined to its order's `dispatch` line
+        /// Recorded side: each capture's LaunchTime and RegisteredSim, joined to its order's `dispatch` line
         /// (launchers, shared interval, system name) and `launcher-startup` line (cycle, hatch). FireRate and salvo
-        /// settings come from the game's weapons.ini by system name.
+        /// settings come from weapons.ini by system name.
         ///
-        /// Options: --overhead s (a reading of per-round dispatch time, never a fitted term); --last-round-waits (the
-        /// ObjectBase.cs:3894 rule for every system); --last-round-waits-for a,b (only for those system names);
-        /// --orders (a row per order).
+        /// Options: --overhead s (measured per-round dispatch time, never fitted); --last-round-waits (the
+        /// ObjectBase.cs:3894 rule for every system); --last-round-waits-for a,b (only those systems); --orders (a
+        /// row per order).
         /// </summary>
         private static int ScheduleCommand(string[] args)
         {
@@ -313,8 +311,8 @@ namespace AutoTOT.Lab
                         o.Ests.Add(e);
                 }
 
-                // An order's dispatch line is written when it is registered, so the k-th registration of an ammunition at a
-                // target is its k-th dispatch line.
+                // A dispatch line is written at registration, so the k-th registration of an ammo at a target is its
+                // k-th dispatch line.
                 var matched = new List<SchedOrder>();
                 foreach (IGrouping<string, SchedOrder> g in orders.Values.GroupBy(o => o.Ammo + "|" + o.Target))
                 {
@@ -472,7 +470,7 @@ namespace AutoTOT.Lab
         }
 
         /// <summary>LauncherFactsSource.Compute's ShotInterval, term for term (Support/LauncherFacts.cs:359-418). The hatch
-        /// floor there also needs more than one container per launcher, which no log line records, so it is applied
+        /// floor there also needs several containers per launcher, which no log line records, so here it applies
         /// whenever the hatch is longer than the interval.</summary>
         private static double HeadShotInterval(int fireRate, int salvoAmount, double salvoTime, double shared,
                                                double hatch, double cycle, int launchers)

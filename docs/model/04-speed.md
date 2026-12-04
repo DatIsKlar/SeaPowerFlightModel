@@ -2,13 +2,13 @@
 
 [← Trajectory](03-trajectory.md) · [index](00-index.md) · next: [The loop](05-loop.md)
 
-The game runs **two different speed models**, selected by `ApplyKinematics`, and they are not
-variations of one another. The integrator branches the same way.
+The game has **two separate speed models**. `ApplyKinematics` picks one. The integrator branches the
+same way.
 
 ## 4.1 Non-kinematic ammunition: `Kinematics == None`
 
-The round does not integrate forces. It seeks its current stage's commanded speed at its own
-acceleration and deceleration rates, and drag is never applied:
+The round does not integrate forces. It moves toward its stage's commanded speed at its own
+acceleration and deceleration rates. Drag is never applied:
 
 ```
 if vel > stageTgt:  vel −= min(decelPerStep, vel − stageTgt)
@@ -17,9 +17,8 @@ else if vel < stageTgt:  vel += min(thrust, stageTgt − vel)
 decelPerStep = _deceleration · 9.81 · dt        # g → kn/s
 ```
 
-Stage targets are `_maxLoftVelocityInKnots`, `_maxVelocityInKnots` and `_terminalVelocityInKnots` per
-[§3.3](03-trajectory.md#33-the-stage-model). This branch covers most cruise missiles and
-sea-skimmers.
+The stage targets are `_maxLoftVelocityInKnots`, `_maxVelocityInKnots` and `_terminalVelocityInKnots`
+([§3.3](03-trajectory.md#33-the-stage-model)). Most cruise missiles and sea-skimmers use this branch.
 
 ## 4.2 Kinematic ammunition: `ApplyKinematics = True`
 
@@ -31,13 +30,12 @@ vel −= CalculateDrag(alt, vel·KU, dt, −pitch, dragFactor, motorBurning,
                      targetAltArg, LiftFactor, MinVelocity, −pitchRate)
 ```
 
-There is deliberately **no stage-speed clamp** here. The live mover applies the stage target only in
-its non-kinematic branch; the kinematic branch adds thrust unconditionally, with nothing bounding it
-(`Missile.cs:3151`, where the thrust local is the decompile's `num`), and a real round is routinely
-observed above its nominal maximum.
+There is **no stage-speed clamp** here, on purpose. The live mover only applies the stage target in
+its non-kinematic branch. The kinematic branch always adds thrust, with no cap (`Missile.cs:3151`; the
+thrust local is the decompile's `num`). Real rounds often fly above their nominal maximum.
 
-Note the two sign flips: the model's convention is positive-pitch-is-climbing, and `CalculateDrag`
-uses the opposite, so both pitch and pitch rate are negated at the call.
+Both pitch and pitch rate are negated at the call. The model treats positive pitch as climbing, and
+`CalculateDrag` uses the opposite sign.
 
 ## 4.3 `CalculateDrag` expanded
 
@@ -56,26 +54,33 @@ lift     = 0                                                if motorBurning
 return aero + (lift + gravity) · 1.94384 · dt
 ```
 
-The three terms are named here for what they do. The decompile calls them `num`, `num8` and `num9`
-respectively, so read those names for `aero`, `gravity` and `lift` when diffing this against
-`MissileSimulator.cs`.
+The decompile names `aero`, `gravity` and `lift` as `num`, `num8` and `num9`. Use those names when
+comparing against `MissileSimulator.cs`.
 
 ## 4.4 The vacuum brake
 
-The key property of the expansion above: **the lift term is speed-independent, and it blows up as
-`ρ(targetAlt) → 0`.** The divisor floors at 0.001, so it can grow by a factor of roughly 800.
+**The lift term does not depend on speed, and it grows without bound as `ρ(targetAlt) → 0`.** The
+divisor floors at 0.001, so the term can grow about 800 times.
 
-The live mover feeds `targetAlt` conditionally (`Missile.cs:3170-3175`): the *target's* altitude
-while the seeker holds lock (dense air, divisor ≈ 0.816, the term is negligible) and the missile's
-*own* altitude once lock drops. A round coasting through near-vacuum after lock loss therefore
-decelerates hard, and any model that ignores this arrives far too fast.
+The live mover picks `targetAlt` by lock state (`Missile.cs:3170-3175`):
 
-`CurrentTarget` is null in exactly one case (`WeaponBase.cs:362`): the seeker is on, holds no echo,
-and the ammunition declares no `TargetMemory`. For an ammunition whose mid-course correction allows
-launcher guidance, the seeker switches on when the flat range, measured on a vector flattened to the
-missile's height, falls inside `SeekerActiveRange`, and it detects when the plain 3-D range does. A
-round high above its target therefore brakes from the first to the second, and a sea-skimmer crosses
-both at once and never brakes. The integrator flies that window:
+- while the seeker holds lock: the *target's* altitude. That is dense air (divisor ≈ 0.816), and the
+  term is negligible.
+- once lock drops: the missile's *own* altitude.
+
+So a round coasting through near-vacuum without lock slows down hard. A model that ignores this
+arrives far too fast.
+
+`CurrentTarget` is null in one case only (`WeaponBase.cs:362`): the seeker is on, has no echo, and
+the ammunition declares no `TargetMemory`. When mid-course correction allows launcher guidance, two
+ranges matter:
+
+- the seeker switches on when the **flat** range (flattened to the missile's height) falls inside
+  `SeekerActiveRange`;
+- it detects the target when the **3-D** range does.
+
+The round brakes between those two moments. A round high above its target has a long window. A
+sea-skimmer crosses both at once and never brakes. The integrator flies that window:
 
 ```
 brakeRange   = !TargetMemory && launcher guidance ? SeekerActiveRange : none
@@ -83,14 +88,15 @@ inVacuumDive = brakeRange ? flatDist < brakeRange && slantDist > brakeRange : fa
 targetAltArg = inVacuumDive ? alt : predictedTarget.y
 ```
 
-A capture from before the range was recorded keeps the older stand-in,
-`phase == 2 && alt > 613.5 u && pitch < −40°`. On `plan_yj-20` the window, together with the
-terminal line's look-ahead ([§3.3](03-trajectory.md)), puts the model within 0.2 s of the recorded
-arrival on the apex mode the round takes most often; the other mode is float noise in the game's
-climb and cannot be predicted.
+Captures that lack the seeker range use an older stand-in:
+`phase == 2 && alt > 613.5 u && pitch < −40°`.
 
-**Worked example.** A Mach-10 lofter at own altitude 708 u (vacuum), pitch 59°, `dragFactor` 2.4,
-`liftFactor` 0.005, lock dropped so `targetAlt` = 708 u ⇒ `ρ(708) = 0` ⇒ divisor 0.001:
+On `plan_yj-20`, this window plus the terminal line's look-ahead ([§3.3](03-trajectory.md)) puts the
+model within 0.2 s of the recorded arrival. That holds for the apex the round flies most often. The
+round's other apex comes from float noise in the game's climb and cannot be predicted.
+
+**Worked example.** A Mach-10 lofter at 708 u (vacuum), pitch 59°, `dragFactor` 2.4, `liftFactor`
+0.005. Lock has dropped, so `targetAlt` = 708 u, `ρ(708) = 0`, and the divisor is 0.001:
 
 ```
 lift = sqrt(cos 59°) · 2.4 · 0.005 · 9.81 / 0.001
@@ -98,8 +104,8 @@ lift = sqrt(cos 59°) · 2.4 · 0.005 · 9.81 / 0.001
      · 1.94384                             ≈  164 kn/s
 ```
 
-which matches the deceleration observed on a real flight. In dense air (`targetAlt` = 0, divisor
-0.816) the same term is ≈ 0.2 kn/s, negligible.
+That matches the deceleration seen on a real flight. In dense air (`targetAlt` = 0, divisor 0.816)
+the same term is about 0.2 kn/s.
 
 ## 4.5 Class taxonomy
 
@@ -127,9 +133,9 @@ Which mechanisms apply to a given round:
                                                       stage model, thrust + drag
 ```
 
-Two gates are worth stating plainly, because both are narrower than they look:
+Two gates are narrower than they look:
 
-- **The 90° boost climb** belongs only to lofters above 613.5 u, not to kinematic lofters generally.
-  A kinematic lofter inside the atmosphere flies its own `_maxLoftAngle`.
-- **The vacuum brake** is reachable only by that same class, since its altitude gate is the same
-  line.
+- **The 90° boost climb** is only for lofters above 613.5 u. A kinematic lofter inside the atmosphere
+  flies its own `_maxLoftAngle`.
+- **The vacuum brake** only matters for that same class. Below the density line, `ρ(alt)` stays high
+  and the lift term stays small.

@@ -16,14 +16,12 @@ namespace AutoTOT.Lab
     internal static partial class Program
     {
         /// <summary>
-        /// Writes one row per stored round to index.csv, so the corpus can be sorted, filtered and
-        /// plotted in a spreadsheet without opening any of it.
+        /// Writes one row per stored round to index.csv, so the corpus can be sorted, filtered and plotted in a
+        /// spreadsheet.
         ///
-        /// Deliberately a derived file, not the store. The per-round text files remain the source of
-        /// truth: a .solveinput is replay input rather than a table row, so putting the corpus in a
-        /// real database would replace only the small half of it, and would cost the diffs and
-        /// hand-editability that make a checked-in corpus pleasant to live with. The index is
-        /// regenerated, never edited.
+        /// A derived file, not the store. The per-round text files stay the source of truth: a .solveinput is
+        /// replay input, not a table row. A database would replace only the small half, and lose the diffs and
+        /// hand-editing a checked-in corpus allows. The index is regenerated, never edited.
         /// </summary>
         private static int Index(string[] args)
         {
@@ -81,9 +79,8 @@ namespace AutoTOT.Lab
                 Dictionary<string, string> r = row.Outcome;
                 Dictionary<string, string> i = row.Input;
 
-                // Production diagnostic convention: actual - estimate. Positive means the model
-                // predicted too little flight time. This is the recorded launch estimate, not the
-                // motor-normalized current-model replay printed by Score.
+                // Convention: actual - estimate; positive means the model predicted too little. This is the
+                // recorded launch estimate, not Score's motor-normalized replay.
                 float actual = F(r, "ActualFlight"), est = F(r, "EstAtLaunch");
                 b.Append(Csv(row.Key)).Append(',')
                  .Append(row.Kinematics).Append(',')
@@ -148,8 +145,8 @@ namespace AutoTOT.Lab
                 ? "non-kinematic" : "kinematic";
         }
 
-        /// <summary>Per-capture build provenance for artifacts that predate the automatic MVID
-        /// field. Unknown historical builds stay unknown rather than being inferred from version.</summary>
+        /// <summary>Build provenance for captures older than the automatic MVID field. Unknown builds stay unknown;
+        /// nothing is guessed from the version.</summary>
         private static Dictionary<string, (string Build, string Sha, string Note)> ReadBuildMap(
             string dir)
         {
@@ -176,12 +173,11 @@ namespace AutoTOT.Lab
                 : v;
 
         /// <summary>
-        /// Merges freshly captured rounds into the stored corpus.
+        /// Merges fresh captures into the stored corpus.
         ///
-        /// Copies only complete pairs, and never overwrites: a key already present is left alone
-        /// rather than replaced, so the corpus only ever grows and a re-import cannot rewrite
-        /// history. Keys carry a wall clock and a sequence number, so two captures collide only if
-        /// they are genuinely the same round.
+        /// Copies only complete pairs and never overwrites, so the corpus only grows and a re-import cannot
+        /// rewrite history. Keys hold a wall clock and a sequence number, so two captures collide only if they
+        /// are the same round.
         /// </summary>
         private static int Import(string[] args)
         {
@@ -207,8 +203,8 @@ namespace AutoTOT.Lab
                 string key = Path.GetFileNameWithoutExtension(input);
                 string result = Path.ChangeExtension(input, ".result");
 
-                // An input with no outcome is a round still in flight, or one whose flight was
-                // never finalised. Left in place, so a later import picks it up once it lands.
+                // An input without an outcome is still in flight or was never finalised. Left in place for a later
+                // import.
                 if (!File.Exists(result)) { incomplete++; continue; }
 
                 string destInput = Path.Combine(to, key + ".solveinput");
@@ -229,9 +225,8 @@ namespace AutoTOT.Lab
         }
 
         /// <summary>
-        /// A corpus directory argument: absent, or "-", means the corpus checked in beside the lab
-        /// (README, "Commands"). One helper, because the rule was written out five times and two of
-        /// them (index, import) treated "-" as a folder name.
+        /// A corpus directory argument. Absent or "-" means the corpus checked in beside the lab (README,
+        /// "Commands"). One helper, so every command reads "-" the same way.
         /// </summary>
         private static string CorpusArg(string[] args, int index)
             => args.Length > index && args[index] != "-" ? args[index] : DefaultCorpus();

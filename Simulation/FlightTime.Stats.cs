@@ -4,13 +4,12 @@ using System.Threading;
 
 namespace AutoTOT
 {
-    // Despite the filename this is not a FlightTime partial: it declares ModelStats, named for the subsystem it
-    // instruments.
+    // Not a FlightTime partial, despite the filename: it declares ModelStats, named for what it measures.
     /// <summary>
-    /// Cost counters for the estimator itself, so a slow frame can be attributed to something more specific
-    /// than "the flight estimate was slow". Not timed per step, which would cost more than the work: steps
-    /// are counted with a plain increment and wall time is taken twice per sim. Counters are written only
-    /// when <see cref="Enabled"/>, so normal play pays one bool test per sim.
+    /// Cost counters for the estimator, so a slow frame can be traced to something more specific than "the
+    /// estimate was slow". Not timed per step, which would cost more than the work: steps are counted with an
+    /// increment, and wall time is read twice per sim. Only written when <see cref="Enabled"/>, so normal play
+    /// pays one bool test per sim.
     /// </summary>
     internal static class ModelStats
     {
@@ -26,8 +25,8 @@ namespace AutoTOT
         internal static int Stalls;            // runs that bailed out (returned -1)
         private static readonly int[] _tier = new int[3];
 
-        // Per-thread, because the step loop can run on a worker and concurrent sims would overwrite each other's start
-        // stamps. The shared accumulators below merge under a lock taken twice per sim, never per step.
+        // Per thread, because the loop can run on a worker and concurrent sims would overwrite each other's start
+        // stamps. The shared totals below merge under a lock taken twice per sim, never per step.
         [ThreadStatic] private static long _setupStart;
         [ThreadStatic] private static long _loopStart;
         private static readonly object _sync = new object();
@@ -51,9 +50,8 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Stamp the start of the step loop on THIS thread. The asynchronous path splits setup and
-        /// loop across two threads, so the worker stamps its own start here; SetupDone cannot do it,
-        /// because the start it reads is thread-local to the main thread that built the input.
+        /// Stamp the loop start on THIS thread. The async path runs setup and loop on different threads, so the
+        /// worker stamps its own start. SetupDone cannot, because its stamp is local to the main thread.
         /// </summary>
         internal static void LoopStarting()
         {
@@ -76,9 +74,9 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Which tier answered most recently. Written unconditionally, since the anchor-slide diagnostic
-        /// needs it with profiling off. Last writer wins across threads, so it is meaningful only right after
-        /// a synchronous estimate on the same thread, which is how <see cref="Coordinator"/> reads it; diagnostic only.
+        /// Which tier answered last. Always written, since the anchor-slide diagnostic needs it with profiling
+        /// off. Last writer wins across threads, so it only means something right after a sync estimate on the
+        /// same thread (which is how <see cref="Coordinator"/> reads it). Diagnostic only.
         /// </summary>
         internal static Tier LastTier { get; private set; } = Tier.Failed;
 
@@ -90,8 +88,8 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Clear the counters between profiling runs, under the accumulators' lock: a worker can be inside
-        /// LoopDone during a reset, and an unsynchronised reset would lose its contribution or publish a torn double.
+        /// Clear the counters between profiling runs, under the lock. A worker can be inside LoopDone during a
+        /// reset; without the lock its share would be lost or a double torn.
         /// </summary>
         internal static void Reset()
         {

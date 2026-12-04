@@ -8,11 +8,11 @@ using UnityEngine;
 namespace AutoTOT
 {
     /// <summary>
-    /// Compares <see cref="FlightTime.AltitudeNodes"/> with the game's own <c>MissileSimulator.BuildAltitudeNodes</c>
-    /// on the same inputs. The lab passes the 0.8.x method (6 parameters, returns a list) as the reference; the
-    /// live test runner passes 0.9.0's (FlyoutBuffers), which only exists inside the running game. Both sides
-    /// get the same cases: a geometry grid for each real round and randomised ammunition that reaches every
-    /// branch of the function. Diagnostic only, never in the Workshop build.
+    /// Compares <see cref="FlightTime.AltitudeNodes"/> with the game's <c>MissileSimulator.BuildAltitudeNodes</c>
+    /// on the same inputs. The lab passes the 0.8.x method (6 parameters, returns a list) as reference; the live
+    /// test runner passes 0.9.0's (FlyoutBuffers), which only exists in the running game. Both get the same
+    /// cases: a geometry grid per real round, plus random ammo that reaches every branch. Diagnostic only, never
+    /// in the Workshop build.
     /// </summary>
     internal sealed class AltitudeNodeCheck
     {
@@ -115,9 +115,9 @@ namespace AutoTOT
             typeof(AmmunitionParameters).GetField("_useKinematics", BindingFlags.Instance | BindingFlags.NonPublic);
 
         /// <summary>
-        /// Randomises every field BuildAltitudeNodes and LoftCap read, so the cases reach each branch: AAW and
-        /// surface rounds, ballistic and cubic lofts, terminal dive, pop-up, terminal loft, loft-to-skim and every
-        /// LoftMode. A field is often set to exactly zero, since most branches test "> 0".
+        /// Randomises every field BuildAltitudeNodes and LoftCap read, to reach each branch: AAW and surface,
+        /// ballistic and cubic lofts, terminal dive, pop-up, terminal loft, loft-to-skim, every LoftMode. Fields
+        /// are often exactly zero, since most branches test "> 0".
         /// </summary>
         internal static void Randomise(AmmunitionParameters ap, System.Random rng)
         {

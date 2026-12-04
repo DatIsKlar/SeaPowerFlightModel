@@ -14,28 +14,29 @@ namespace AutoTOT
         private const float GroupFormingDistMultiplier = 2.5f;
         private const float GroupFormingDelayFraction = 0.4f;
 
-        // The evasive-target speed boost, as a fraction of the target's own speed, and the sim horizon used when the
-        // ammo declares no _maxFlightTime.
+        // Evasive-target speed boost (fraction of the target's speed), and the sim horizon when the ammo declares
+        // no _maxFlightTime.
         internal const float EvasiveBoostFraction = 0.8f;
         internal const float MaxFlightTimeFallback = 600f;
         /// <summary>
-        /// Hard ceiling on the integration loop, for ammunition that declares MaxFlightTime as float.MaxValue
-        /// (most). The loop's other exit is the closest-approach test, and a round that never closes or
-        /// recedes would spin: past t = 2^24 * dt a float t stops advancing. Four hours is well clear of
-        /// anything physical; the longest-ranged ammunition needs about three at cruise speed.
+        /// Hard cap on the loop, for ammo that declares MaxFlightTime as float.MaxValue (most). The loop's other
+        /// exit is the closest-approach test. A round that never closes or recedes would spin forever: past
+        /// t = 2^24 * dt a float t stops advancing. Four hours is far above any real flight; the longest-ranged
+        /// ammo needs about three at cruise speed.
         /// </summary>
         internal const float SolveLoopCeilingSim = 4f * 3600f;
 
         /// <summary>
-        /// The target velocity every estimator reads: the game's <c>_velocityVecInUnity</c>, with a surface
-        /// ship's float32 rounding applied (<see cref="GameMath.TranslateRoundedVelocity"/>). That field is
-        /// what <c>Vessel.applyMainThrust</c> hands <c>Translate</c> each tick, not what the transform
-        /// realises: a slow ship away from the map origin moves at roughly 0.87 to 1.15 of its speed. Only a
-        /// <c>Vessel</c> is rounded; a submarine's thrust path does not Translate, and an aircraft's per-tick
-        /// move is large enough that rounding is negligible.
+        /// The target velocity every estimator uses: the game's <c>_velocityVecInUnity</c> with a surface ship's
+        /// float32 rounding applied (<see cref="GameMath.TranslateRoundedVelocity"/>). That field is what
+        /// <c>Vessel.applyMainThrust</c> passes to <c>Translate</c> each tick, not what the transform actually
+        /// moves. A slow ship away from the map origin moves at about 0.87 to 1.15 of its speed.
         ///
-        /// <paramref name="step"/> is the physics step the rounding used
-        /// (<see cref="PredictedPhysicsStep"/>), 0 when none was applied. Main thread only.
+        /// Only a <c>Vessel</c> is rounded. A submarine's thrust path does not use Translate, and an aircraft's
+        /// per-tick move is large enough that rounding is negligible.
+        ///
+        /// <paramref name="step"/> is the physics step used for rounding (<see cref="PredictedPhysicsStep"/>);
+        /// 0 if none. Main thread only.
         /// </summary>
         internal static Vector3 TargetMapVelocity(ObjectBase target, out float step)
         {
@@ -49,20 +50,19 @@ namespace AutoTOT
         /// <inheritdoc cref="TargetMapVelocity(ObjectBase, out float)"/>
         internal static Vector3 TargetMapVelocity(ObjectBase target) => TargetMapVelocity(target, out _);
 
-        /// <summary>The two values <c>GameTime.SetAdaptiveFixedDeltaTime</c> gives
-        /// <c>Time.fixedDeltaTime</c>: 1/30 s while the frame rate is under 30, 1/60 s once it is over 40.</summary>
+        /// <summary>The two values <c>GameTime.SetAdaptiveFixedDeltaTime</c> sets: 1/30 s below 30 fps, 1/60 s
+        /// above 40 fps.</summary>
         internal const float BaseStep60Hz = 0.0166667f, BaseStep30Hz = 0.0333333f;
 
-        /// <summary>Time constant of the step history, and the history needed before it is trusted
-        /// over the 1/60 s default. See <see cref="PredictedPhysicsStep"/>.</summary>
+        /// <summary>Time constant of the step history, and how much history is needed before it beats the
+        /// 1/60 s default. See <see cref="PredictedPhysicsStep"/>.</summary>
         private const float StepHistoryTauSim = 60f, StepHistoryMinSim = 20f;
 
         private static float _stepSim30, _stepSim60, _stepHistorySim, _stepLastSim = -1f;
 
         /// <summary>
-        /// Feeds <see cref="PredictedPhysicsStep"/>: sim seconds spent at each base step, decayed with a
-        /// one minute time constant. Called once per coordinator tick, whether or not a strike is
-        /// pending. Main thread only.
+        /// Feeds <see cref="PredictedPhysicsStep"/>: sim seconds spent at each base step, decaying over one
+        /// minute. Called every coordinator tick, strike or not. Main thread only.
         /// </summary>
         internal static void ObservePhysicsStep(float simNow)
         {
@@ -87,12 +87,11 @@ namespace AutoTOT
 
         /// <summary>
         /// The physics step a ship will move at over a flight, for
-        /// <see cref="TargetMapVelocity(ObjectBase, out float)"/>. Not the live step: the game drops to 1/30
-        /// s whenever the frame rate dips under 30 (every mission load, any busy moment), and the rounding
-        /// differs completely between the two steps. So the base step is the one held for most of the last
-        /// minute of sim time, 1/60 s until 20 s have been seen. The compression scaling above the physics
-        /// cap (<c>Time.fixedDeltaTime * TimeCompression / cap</c>) comes from the live values, since
-        /// compression is a setting.
+        /// <see cref="TargetMapVelocity(ObjectBase, out float)"/>. Not the live step: the game drops to 1/30 s
+        /// whenever frame rate dips under 30 (every mission load, any busy moment), and the rounding is
+        /// completely different at the two steps. So the base step is the one held for most of the last minute
+        /// of sim time (1/60 s until 20 s of history exist). Compression scaling above the physics cap
+        /// (<c>Time.fixedDeltaTime * TimeCompression / cap</c>) uses live values, since compression is a setting.
         /// </summary>
         internal static float PredictedPhysicsStep()
         {
@@ -104,10 +103,10 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// The evasive-target speed boost the game applies before simulating a shot: push the target's
-        /// velocity away from the shooter by <see cref="EvasiveBoostFraction"/> of its own speed, then
-        /// renormalize, so it turns without adding speed. No-op for a stationary target or ammo that does not
-        /// assume evasion. Main thread only (reads <c>ap.AssumeEvasiveTarget</c>).
+        /// The game's evasive-target boost before it simulates a shot. Push the target's velocity away from the
+        /// shooter by <see cref="EvasiveBoostFraction"/> of its speed, then renormalize, so it turns without
+        /// gaining speed. No-op for a stationary target or ammo that does not assume evasion. Main thread only
+        /// (reads <c>ap.AssumeEvasiveTarget</c>).
         /// </summary>
         internal static void ApplyEvasiveBoost(AmmunitionParameters ap, ObjectBase target,
             Vector3 launchPos, Vector3 targetPos, ref Vector3 targetVel)
@@ -144,8 +143,7 @@ namespace AutoTOT
             };
 
         /// <summary>
-        /// Resolve a (unit, ammo id, target) triple to the ammo's parameters and its cache key.
-        /// False when any part is missing, in which case the caller has nothing to estimate.
+        /// Resolve (unit, ammo id, target) to the ammo's parameters and cache key. False if any part is missing.
         /// </summary>
         private static bool TryKey(ObjectBase unit, string ammoId, ObjectBase target,
                                    out AmmunitionParameters ap, out TofKey key)
@@ -158,45 +156,44 @@ namespace AutoTOT
             return true;
         }
 
-        // Every order of a strike holds an entry at once, keyed by shooter, ammunition and target, so the
-        // room is sized well past any strike.
+        // Every order of a strike holds an entry at once (key: shooter, ammo, target), so capacity is sized
+        // well past any strike.
         private const int EstimateCacheCapacity = 4096;
         private static readonly TtlCache<TofKey, float> _cache =
             new TtlCache<TofKey, float>(CacheTtlSeconds, EstimateCacheCapacity);
-        // Straight-line fallback results (kinematic sim unavailable) get their own cache so a
-        // per-frame caller doesn't recompute and re-register a profiling "miss" every frame.
+        // Straight-line fallback results get their own cache, so a per-frame caller does not recompute and
+        // count a profiling "miss" every frame.
         private static readonly TtlCache<TofKey, float> _fallbackCache =
             new TtlCache<TofKey, float>(CacheTtlSeconds, EstimateCacheCapacity);
 
-        // Display-only memo in front of Estimate: the panel asks for an ETA per visible row per frame, and at
-        // the 0.5 s firing TTL some of those would run a full integration every frame to draw a label. It
-        // returns exactly what Estimate returns, up to DisplayCacheTtlSeconds stale (invisible in text
-        // rounded to the second); firing decisions never read it.
+        // Display-only memo in front of Estimate. The panel asks for an ETA per visible row per frame; at the
+        // 0.5 s firing TTL some rows would run a full integration every frame just to draw a label. It returns
+        // what Estimate returns, up to DisplayCacheTtlSeconds stale (invisible when rounded to the second).
+        // Firing decisions never read it.
         private const float DisplayCacheTtlSeconds = 5f;
         private static readonly TtlCache<TofKey, float> _displayCache =
             new TtlCache<TofKey, float>(DisplayCacheTtlSeconds);
 
         /// <summary>
-        /// Flight time for on-screen display. Same value as <see cref="Estimate"/>, memoised for
-        /// several seconds. Never call this for a firing decision: use <see cref="Estimate"/>, which
-        /// the commit and release paths share. Returns -1 for a row whose first solve the per-frame budget
-        /// deferred, which the panel draws as no ETA.
+        /// Flight time for on-screen display: the <see cref="Estimate"/> value, memoised for several seconds.
+        /// Never use it for a firing decision; commit and release share <see cref="Estimate"/>. Returns -1 when
+        /// the per-frame budget deferred a row's first solve (drawn as no ETA).
         /// </summary>
         internal static float EstimateForDisplay(ObjectBase unit, string ammoId, ObjectBase target)
         {
             if (!TryKey(unit, ammoId, target, out _, out TofKey key)) return 0f;
             if (_displayCache.TryGet(key, out float cached)) return cached;
 
-            // Answered already for firing, possibly by a worker: nothing to solve.
+            // Already answered for firing, maybe by a worker: nothing to solve.
             if (TryCached(unit, ammoId, target, out float fresh))
             {
                 _displayCache.Set(key, fresh);
                 return fresh;
             }
 
-            // A budget on real solves per frame. Every row of a roster is first drawn, and so expires, in the same
-            // frame, so without one the panel ran a full integration per row inside one OnGUI pass every
-            // DisplayCacheTtlSeconds. A row over budget keeps its last value, or shows none, for a frame or two.
+            // A per-frame budget on real solves. All roster rows are first drawn, and so expire, in the same frame.
+            // Without a budget the panel ran a full integration per row in one OnGUI pass every
+            // DisplayCacheTtlSeconds. A row over budget keeps its last value (or none) for a frame or two.
             if (Time.frameCount != _displaySolveFrame)
             {
                 _displaySolveFrame = Time.frameCount;
@@ -227,8 +224,8 @@ namespace AutoTOT
             if (kinematic > MinValidSeconds) return kinematic;
 
             // The kinematic tier ran and declined, so this call paid for a full integration. Leave
-            // _lastCallWasHit false (Kinematic set it) so the profiler does not count that integration as a
-            // cache hit; see CoordinatorProfiler.CountCachedHit.
+            // _lastCallWasHit false (Kinematic set it) so the profiler does not count it as a cache hit; see
+            // CoordinatorProfiler.CountCachedHit.
             if (_fallbackCache.TryGet(key, out float cachedFallback)) return cachedFallback;
 
             float speedMs = ap._maxVelocityInKnots * GameUnits.KnotsToMs;
@@ -239,15 +236,15 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// The state of a shooter at the instant a round left its rail: everything
+        /// A shooter's state at the instant a round left its rail: everything
         /// <see cref="TryBuildSolveInput"/> would otherwise read live from the platform.
         ///
-        /// One rule produces every timing correction for a moving shooter: <b>pair a launch time with a
-        /// flight estimate valid at that launch time</b>. <see cref="Estimate"/> reads the shooter's current
-        /// <c>transform.position</c>; for an aircraft closing at 540 kn that answer walks earlier by the
-        /// distance flown, and a strike's shared impact with it. The rail heading is carried because the
-        /// platform turns before the prediction re-runs; pitch is read from the live rail, since an elevation
-        /// in the platform's own frame does not drift.
+        /// One rule covers every timing correction for a moving shooter: <b>pair a launch time with a flight
+        /// estimate valid at that launch time</b>. <see cref="Estimate"/> reads the shooter's current
+        /// <c>transform.position</c>. For an aircraft closing at 540 kn, that answer shrinks by the distance
+        /// flown, and drags the strike's shared impact earlier with it. The rail heading is stored because the
+        /// platform turns before the prediction re-runs. Pitch is read from the live rail, since elevation in
+        /// the platform's own frame does not drift.
         /// </summary>
         internal readonly struct LaunchState
         {
@@ -256,10 +253,10 @@ namespace AutoTOT
             internal readonly float   VelKnots;     // shooter speed at launch
             internal readonly Vector3 HeadingFlat;  // rail bearing at launch, flat; zero = unknown
             /// <summary>
-            /// Where the target was when this shot was taken; zero means its live position, the normal case.
-            /// Set only by the retargeting diagnostic, which back-projects the position of the ship a round
-            /// actually hit from where it was at impact; the live position would bias the answer long by the
-            /// ship's whole travel.
+            /// Where the target was when this shot was taken; zero (the normal case) means its live position.
+            /// Only the retargeting diagnostic sets it: it back-projects the position of the ship a round actually
+            /// hit from where it was at impact. The live position would make the answer too long by the ship's
+            /// whole travel.
             /// </summary>
             internal readonly Vector3 TargetPosU;
 
@@ -277,12 +274,13 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// <see cref="Estimate"/> for a round that has already launched: the same integrator, run from the
-        /// recorded launch state. Uncached: the answer is a constant of one launch, which the caller
-        /// memoises, and the shared cache is keyed on the live shooter. The lower tiers take no origin
-        /// override, so this declines (-1) rather than answer from a cruder model; the caller's live
-        /// estimate, a real integration from the wrong point, beats a straight-line floor from the right one.
-        /// The plausibility floor is measured from the recorded position.
+        /// <see cref="Estimate"/> for a round that already launched: the same integrator, from the recorded
+        /// launch state. Uncached, because the answer is fixed for one launch (the caller memoises it) and the
+        /// shared cache is keyed on the live shooter.
+        ///
+        /// The lower tiers take no origin override, so this declines (-1) instead of using a cruder model. The
+        /// caller's live estimate (a real integration from the wrong point) beats a straight-line floor from
+        /// the right one. The plausibility floor is measured from the recorded position.
         /// </summary>
         internal static float EstimateFromLaunch(ObjectBase unit, string ammoId, ObjectBase target,
                                                  in LaunchState launch)
@@ -442,8 +440,7 @@ namespace AutoTOT
                     };
                 _simulateShotMethod.Invoke(null, args);
                 if (speeds.Count < 2 || times.Count != speeds.Count) return default;
-                // `traj` is filled only because the game's sim signature requires the list; nothing
-                // here reads the trajectory back, so it is not copied out.
+                // `traj` exists only because the game's signature requires it; nothing reads it back.
                 return new SpeedProfile
                 {
                     Times = times.ToArray(),
@@ -463,15 +460,14 @@ namespace AutoTOT
         private static bool _interceptTimeLookedUp;   // the result type is fixed per session, so is a miss
 
         /// <summary>
-        /// Fraction of the straight-line, top-speed flight time below which a result is broken rather than
-        /// slow: a real shot is never faster than range over max speed, so this bound comes from the physics,
-        /// not tuning.
+        /// Below this fraction of the straight-line, top-speed time, a result is broken. A real shot is never
+        /// faster than range over max speed, so the bound comes from physics, not tuning.
         /// </summary>
         private const float PlausibleFloorFraction = 0.5f;
 
         /// <summary>
-        /// Straight-line time for this shot at the round's own top speed, or -1 when it cannot be
-        /// computed. The lower bound no honest estimate can beat.
+        /// Straight-line time for this shot at the round's top speed, or -1 if it cannot be computed. No valid
+        /// estimate can be shorter.
         /// </summary>
         internal static float StraightLineFloorSeconds(ObjectBase unit, AmmunitionParameters ap,
                                                        ObjectBase target)
@@ -494,10 +490,9 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// True when a candidate estimate is physically impossible for this shot.
-        /// <see cref="MinValidSeconds"/> (0.01 s) only means "the model declined", so an absurdly short
-        /// answer would otherwise reach the coordinator as a flight time and steal the anchor role or set the
-        /// shared impact in the past.
+        /// True when an estimate is physically impossible for this shot. <see cref="MinValidSeconds"/> (0.01 s)
+        /// only means "declined", so without this an absurdly short answer would reach the coordinator. It
+        /// could then lose the anchor role or set the shared impact in the past.
         /// </summary>
         internal static bool IsImplausible(float seconds, ObjectBase unit, AmmunitionParameters ap,
                                            ObjectBase target)
@@ -509,8 +504,7 @@ namespace AutoTOT
         private static float KinematicRaw(ObjectBase unit, AmmunitionParameters ap, ObjectBase target)
         {
             float integrated = IntegratedEndTimeCore(unit, ap, target, out _, emitDiag: false);
-            // An implausible answer is treated exactly like a decline, so the lower tiers get their
-            // turn instead of the caller being handed a number that cannot be true.
+            // Treat an implausible answer as a decline, so the lower tiers answer instead.
             if (integrated > MinValidSeconds && IsImplausible(integrated, unit, ap, target))
             {
                 Bootstrap.Log.LogWarning(
@@ -525,15 +519,15 @@ namespace AutoTOT
                 ModelStats.TierUsed(ModelStats.Tier.Integrator);
                 return integrated;
             }
-            // The integrator declined to answer, so this call also pays for whichever tier does.
+            // The integrator declined, so this call also pays for whichever tier answers.
             ModelStats.Stalled();
             return LowerTiers(unit, ap, target);
         }
 
         /// <summary>
-        /// The tiers below the integrator, for a shot it has already declined: the synchronous path above, and a
-        /// worker's declined or implausible answer in <see cref="DrainCompleted"/>, which must not pay for a second
-        /// integration on the main thread. Main thread only.
+        /// The tiers below the integrator, for a shot it already declined. Used by the sync path above, and by
+        /// <see cref="DrainCompleted"/> for a worker's declined or implausible answer (which must not pay for a
+        /// second integration on the main thread). Main thread only.
         /// </summary>
         private static float LowerTiers(ObjectBase unit, AmmunitionParameters ap, ObjectBase target)
         {
@@ -564,8 +558,8 @@ namespace AutoTOT
                     _interceptTimeField = krObj.GetType().GetField("InterceptTime");
                 }
                 if (_interceptTimeField == null) return -1f;
-                // Converted rather than unboxed, so a field that turns double on a game update (as _launchTime
-                // did) still reads instead of throwing on every call.
+                // Converted, not unboxed, so a field that becomes double in a game update (as _launchTime did)
+                // still reads instead of throwing every call.
                 return Convert.ToSingle(_interceptTimeField.GetValue(krObj));
             }
             catch (Exception e)

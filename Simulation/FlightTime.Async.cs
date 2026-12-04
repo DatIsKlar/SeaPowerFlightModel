@@ -8,9 +8,9 @@ using UnityEngine;
 namespace AutoTOT
 {
     /// <summary>
-    /// Runs the integration loop on worker threads so a burst of refreshes does not land on the frame that
-    /// asks for them: setup on the main thread, workers run the pure loop, only the main thread writes the
-    /// cache. See docs/ARCHITECTURE.md "Async solver design".
+    /// Runs the integration loop on worker threads, so a burst of refreshes does not land on one frame. Setup
+    /// runs on the main thread, workers run the pure loop, and only the main thread writes the cache. See
+    /// AutoTOT's docs/ARCHITECTURE.md, "Where the integrator runs".
     /// </summary>
     internal static partial class FlightTime
     {
@@ -19,37 +19,37 @@ namespace AutoTOT
             internal TofKey Key;
             internal SolveInput Input;
             internal AmmunitionParameters Ap;
-            // Held so a declined result can fall back on the main thread, where the fallback tiers
-            // (which need ObjectBase) are legal to call.
+            // Kept so a declined result can fall back on the main thread, where the other tiers (which need
+            // ObjectBase) may run.
             internal ObjectBase Unit;
             internal string AmmoId;
             internal ObjectBase Target;
             internal float Result;
-            // When the input snapshot was built on the main thread: the supersede check compares CapturedSim,
-            // and publishAge is measured from CapturedReal. CapturedUnscaled is the same instant on the cache's
-            // clock, so a published entry reports the age of its geometry rather than of its publication.
+            // When the snapshot was built. The supersede check compares CapturedSim; publishAge counts from
+            // CapturedReal. CapturedUnscaled is the same instant on the cache's clock, so a published entry's
+            // age is the age of its geometry, not of its publication.
             internal float CapturedSim;
             internal float CapturedReal;
             internal float CapturedUnscaled;
-            // Stopwatch timestamp at which a worker took the request, 0 while it is still queued. Written by the
-            // worker and read by the main thread, through Interlocked on both sides.
+            // Stopwatch time when a worker took the request; 0 while queued. Worker writes, main thread reads,
+            // both through Interlocked.
             internal long StartedTicks;
         }
 
         private static readonly ConcurrentQueue<SolveRequest> _pending = new ConcurrentQueue<SolveRequest>();
         private static readonly ConcurrentQueue<SolveRequest> _done = new ConcurrentQueue<SolveRequest>();
-        // Main-thread only: the request each in-flight key waits on. Stops a burst queueing the same key every frame,
-        // and lets DrainCompleted publish only that request: after an eviction and re-queue, or a mission reset, an
-        // older request for the same key can finish first, and its geometry is the staler one.
+        // Main thread only: the request each in-flight key waits on. Stops a burst from queueing the same key every
+        // frame. DrainCompleted publishes only that request: after an eviction or mission reset, an older request
+        // for the same key can finish first, and its geometry is staler.
         private static readonly Dictionary<TofKey, SolveRequest> _inFlight = new Dictionary<TofKey, SolveRequest>();
         private static readonly SemaphoreSlim _signal = new SemaphoreSlim(0);
         private static Thread[] _workers;
 
         /// <summary>
-        /// Verification mode: solve every queued request a second time on the main thread and compare. Solve
-        /// is deterministic over its input, so any difference means the snapshot did not carry some value.
-        /// Yields one check per queued simulation rather than the few usable accuracy samples a mission
-        /// gives. Doubles the simulation work, so it is a correctness run, never a timing run.
+        /// Verification mode: solve every queued request again on the main thread and compare. Solve is
+        /// deterministic, so any difference means the snapshot missed a value. Gives one check per queued sim,
+        /// far more than a mission's few accuracy samples. Doubles the sim work: for correctness runs, not
+        /// timing runs.
         /// </summary>
         internal static bool VerifySolve;
         internal static long VerifyChecked;
@@ -60,32 +60,30 @@ namespace AutoTOT
         internal static long AsyncCompleted;
         internal static long AsyncDeclined;
 
-        // Step-loop faults on a worker (the request still completes, as a decline) and anything else a worker
-        // caught that is not a shutdown abort. Reset per mission.
+        // Step-loop faults on a worker (the request still completes, as a decline) and any other caught worker
+        // exception except a shutdown abort. Reset per mission.
         internal static long WorkerFaults;
         internal static long WorkerAborts;
 
         /// <summary>
-        /// Real seconds a worker may spend on one request before <see cref="EvictIfStranded"/> takes its key back:
-        /// orders of magnitude above a worst-case solve, so it fires only on a worker that is gone, never on one
-        /// that is merely slow.
+        /// Real seconds a worker may spend on one request before <see cref="EvictIfStranded"/> takes its key back.
+        /// Far above any real solve, so it only fires on a dead worker, never a slow one.
         /// </summary>
         private const float StrandedKeyTimeoutReal = 10f;
 
         /// <summary>
-        /// Real seconds a request may wait in the queue before a worker takes it. Waiting is not a fault: a large
-        /// strike on one slow worker queues for seconds, and evicting those keys would only re-queue them and
-        /// move their solves onto the main thread. Long enough that only a pool with no live worker reaches it.
+        /// Real seconds a request may wait in the queue. Waiting is not a fault: a large strike on one slow worker
+        /// queues for seconds, and evicting would only push those solves onto the main thread. Long enough that
+        /// only a pool with no live worker hits it.
         /// </summary>
         private const float QueuedKeyTimeoutReal = 60f;
 
         /// <summary>Keys taken back from a worker that never returned. Reported by the census.</summary>
         internal static int AsyncStranded;
 
-        // Sim time of the last synchronous cache write for a key that was in flight. A worker result captured
-        // at an earlier sim time describes older geometry and must not overwrite the newer answer. Sim time,
-        // not real time: within one frame or while paused the game has not moved, so the worker's answer
-        // equals the synchronous one and may publish. Recorded only while the key is in flight. Main thread only.
+        // Sim time of the last sync cache write for a key that was in flight. A worker result captured earlier
+        // has older geometry and must not overwrite it. Sim time, not real: within a frame or while paused the
+        // game has not moved, so the worker's answer equals the sync one and may publish. Main thread only.
         private static readonly Dictionary<TofKey, float> _syncWrittenAt = new Dictionary<TofKey, float>();
 
         /// <summary>Worker results dropped because a synchronous solve had already answered the key.</summary>
@@ -108,7 +106,7 @@ namespace AutoTOT
             if (_workers != null) return;
             if (count <= 0)
             {
-                // Say so: silence would be indistinguishable from the pool having started.
+                // Say so; silence would look the same as a started pool.
                 Bootstrap.Log.LogInfo(
                     "[AutoTOT] estimator: 0 solve workers, running SYNCHRONOUSLY on the main thread " +
                     "(EstimatorThreads = 0)");
@@ -120,9 +118,8 @@ namespace AutoTOT
             {
                 var th = new Thread(WorkerLoop)
                 {
-                    // Background, so a stuck worker cannot keep the process alive; below normal, so the
-                    // render and job threads win a contended core and the estimate arrives a frame later
-                    // instead of stealing a frame.
+                    // Background, so a stuck worker cannot keep the process alive. Below normal, so render and
+                    // job threads win a contested core; the estimate arrives a frame later instead of costing one.
                     IsBackground = true,
                     Priority = System.Threading.ThreadPriority.BelowNormal,
                     Name = "AutoTOT.Solve" + i,
@@ -135,8 +132,8 @@ namespace AutoTOT
                 $"({SystemInfo.processorCount} logical cores)");
         }
 
-        // Runs until the process exits (the threads are background). Nothing stops the pool: stopping it
-        // mid-mission would strand queued work (see EstimatorThreads in Bootstrap.LoadConfig).
+        // Runs until the process exits (background threads). Nothing stops the pool: stopping mid-mission would
+        // strand queued work (see EstimatorThreads in Bootstrap.LoadConfig).
         private static void WorkerLoop()
         {
             while (true)
@@ -148,8 +145,8 @@ namespace AutoTOT
                     {
                         Interlocked.Exchange(ref r.StartedTicks, System.Diagnostics.Stopwatch.GetTimestamp());
                         IntegratedPhases ph = default;
-                        // Setup was timed on the main thread; this stamps the loop start on this thread, so
-                        // LoopDone measures the worker's own work.
+                        // Setup was timed on the main thread. Stamp the loop start here, so LoopDone measures only
+                        // the worker's work.
                         ModelStats.LoopStarting();
                         try
                         {
@@ -157,9 +154,9 @@ namespace AutoTOT
                         }
                         catch (Exception e) when (!(e is ThreadAbortException))
                         {
-                            // Completed as a decline rather than dropped: a dropped request strands its key in
-                            // _inFlight, so RequestRefresh reports "already queued" and the caller reuses an old
-                            // estimate until EvictIfStranded. As a decline, DrainCompleted runs the lower tiers.
+                            // Complete as a decline, not a drop. A dropped request strands its key in _inFlight, so
+                            // RequestRefresh says "already queued" and the caller reuses an old estimate until
+                            // EvictIfStranded. As a decline, DrainCompleted runs the lower tiers.
                             r.Result = -1f;
                             ReportWorkerFault(e);
                         }
@@ -168,14 +165,14 @@ namespace AutoTOT
                 }
                 catch (ThreadAbortException)
                 {
-                    // Process shutdown: counted, not logged, since a key poisoned at shutdown costs nothing.
-                    // Kept apart from WorkerFaults so a real mid-mission fault cannot hide among them.
+                    // Process shutdown: counted, not logged. Kept apart from WorkerFaults so a real mid-mission
+                    // fault cannot hide among them.
                     Interlocked.Increment(ref WorkerAborts);
                 }
                 catch (Exception e)
                 {
-                    // A worker must never die: the queue would fill and every refresh would stall.
-                    // The one log call in the mod that runs off the main thread; see ModLog's note.
+                    // A worker must never die, or the queue fills and every refresh stalls. This is the mod's
+                    // only off-main-thread log call; see ModLog.
                     Interlocked.Increment(ref WorkerFaults);
                     ModLog.Warn("solve worker", e);
                 }
@@ -183,8 +180,8 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Count a step-loop fault on a worker; the first since the last reset is logged with its stack, the rest
-        /// are counted on the estimator-census line. Worker thread.
+        /// Count a step-loop fault on a worker. The first since reset is logged with its stack; the rest are
+        /// counted on the census line. Worker thread.
         /// </summary>
         private static void ReportWorkerFault(Exception e)
         {
@@ -195,16 +192,15 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Queue a refresh for a value that already has a usable previous estimate. Returns false if
-        /// the work could not be queued, in which case the caller keeps using its cached value.
-        /// Main thread only.
+        /// Queue a refresh for a value that already has a usable estimate. False if it could not be queued;
+        /// the caller then keeps its cached value. Main thread only.
         /// </summary>
         internal static bool RequestRefresh(ObjectBase unit, string ammoId, ObjectBase target)
         {
             if (_workers == null) return false;
             if (!TryKey(unit, ammoId, target, out AmmunitionParameters ap, out TofKey key)) return false;
-            // A stranded key is taken back and reported as a failed refresh, so the caller runs its
-            // synchronous fallback this tick instead of waiting for the re-queued solve.
+            // A stranded key is taken back and reported as a failed refresh, so the caller solves
+            // synchronously this tick instead of waiting for the re-queued solve.
             if (_inFlight.ContainsKey(key))
             {
                 if (!EvictIfStranded(key)) return true;   // already queued; not a failure
@@ -230,15 +226,14 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Takes back a key whose request never came back. Otherwise it stays in flight forever: every later
-        /// <see cref="RequestRefresh"/> returns "already queued", and the caller's synchronous fallback runs
-        /// only when a request fails. A step-loop fault completes its request as a decline, so the way in is a
-        /// worker that is gone. A request a worker has taken is judged on its solve time
-        /// (<see cref="StrandedKeyTimeoutReal"/>), one still queued on its wait (<see cref="QueuedKeyTimeoutReal"/>),
-        /// so a backlog is not mistaken for a dead worker. The stranded request is not cancelled; if it
-        /// finishes, <see cref="DrainCompleted"/> discards it because it is no longer the request its key waits
-        /// on. Real time, not sim time: a paused or compressed game must not change how long a stopped thread
-        /// takes to notice. Main thread only.
+        /// Takes back a key whose request never returned. Otherwise it stays in flight forever: every later
+        /// <see cref="RequestRefresh"/> says "already queued", and the sync fallback only runs on a failed
+        /// request. A step-loop fault completes as a decline, so this only happens with a dead worker.
+        ///
+        /// A taken request is judged on solve time (<see cref="StrandedKeyTimeoutReal"/>), a queued one on wait
+        /// time (<see cref="QueuedKeyTimeoutReal"/>), so a backlog is not mistaken for a dead worker. The
+        /// request is not cancelled; if it finishes, <see cref="DrainCompleted"/> discards it. Real time, not
+        /// sim time, so pause or compression cannot delay noticing a stopped thread. Main thread only.
         /// </summary>
         private static bool EvictIfStranded(TofKey key)
         {
@@ -261,56 +256,55 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// True while a worker is already solving this key, so a caller that must not block can wait one more
-        /// tick instead of solving on the main thread. Main thread only.
+        /// True while a worker is solving this key, so a caller that must not block can wait a tick instead of
+        /// solving on the main thread. Main thread only.
         /// </summary>
         internal static bool IsQueued(ObjectBase unit, string ammoId, ObjectBase target)
         {
             if (_workers == null) return false;
             if (!TryKey(unit, ammoId, target, out _, out TofKey key)) return false;
             if (!_inFlight.ContainsKey(key)) return false;
-            // Same eviction as RequestRefresh: otherwise a deferred commit waiting on a stranded key would
-            // wait for the whole mission.
+            // Same eviction as RequestRefresh, or a deferred commit could wait on a stranded key all mission.
             return !EvictIfStranded(key);
         }
 
         /// <summary>
-        /// Publish finished results into the cache. Main thread only, called once at the top of the
-        /// tick, so the cache keeps a single writer.
+        /// Publish finished results into the cache. Main thread, once at the top of the tick, so the cache has
+        /// one writer.
         /// </summary>
         internal static void DrainCompleted()
         {
             while (_done.TryDequeue(out SolveRequest r))
             {
-                // Only the request its key waits on publishes. Anything else was dropped by a mission reset
-                // (its ids belong to the previous mission) or evicted as stranded, possibly with a newer request
-                // for the same key now in flight, whose answer must not be overwritten or lost.
+                // Only the request its key waits on may publish. Anything else was dropped by a mission reset
+                // (ids from the previous mission) or evicted as stranded, maybe with a newer request in flight
+                // whose answer must not be lost.
                 if (!_inFlight.TryGetValue(r.Key, out SolveRequest current) || !ReferenceEquals(current, r))
                     continue;
                 _inFlight.Remove(r.Key);
                 AsyncCompleted++;
-                // How old the geometry behind this answer is by the time anything can read it.
+                // Age of this answer's geometry by the time anything can read it.
                 LastPublishAgeReal = Time.realtimeSinceStartup - r.CapturedReal;
                 if (LastPublishAgeReal > MaxPublishAgeReal) MaxPublishAgeReal = LastPublishAgeReal;
 
                 if (VerifySolve) VerifyAgainstMainThread(r);
 
-                // A synchronous solve answered this key after this request was captured, so the cache holds
-                // fresher geometry. Checked by stamp rather than by dropping the key from _inFlight at the
-                // synchronous write, which would let the key queue again and the older result publish last.
+                // A sync solve answered this key after this request was captured, so the cache is fresher.
+                // Checked by stamp, not by dropping the key from _inFlight at the sync write; that would let
+                // the key queue again and the older result publish last.
                 bool superseded = _syncWrittenAt.TryGetValue(r.Key, out float syncAt) &&
                                   syncAt > r.CapturedSim;
                 _syncWrittenAt.Remove(r.Key);
                 if (superseded) { AsyncSuperseded++; continue; }
 
-                // The synchronous path's plausibility bound; otherwise a worker could publish an impossible
-                // flight time that callers take as fact for half a second.
+                // The sync path's plausibility bound, so a worker cannot publish an impossible flight time that
+                // callers trust for half a second.
                 bool implausible = r.Unit != null && !r.Unit.IsDestroyed &&
                                    r.Target != null && !r.Target.IsDestroyed &&
                                    IsImplausible(r.Result, r.Unit, r.Ap, r.Target);
                 if (r.Result > MinValidSeconds && !implausible)
                 {
-                    // Dated to the capture, so a reader's age is that of the geometry, queue and solve included.
+                    // Dated to the capture, so its age covers geometry, queue and solve.
                     _cache.Set(r.Key, r.Result, r.CapturedUnscaled);
                     ModelStats.TierUsed(ModelStats.Tier.Integrator);
                     continue;
@@ -321,9 +315,9 @@ namespace AutoTOT
                         $"a straight-line floor of " +
                         $"{StraightLineFloorSeconds(r.Unit, r.Ap, r.Target):0.0}s. Not cached.");
 
-                // The loop declined, as it does for a shot it cannot close (a SAM planned beyond its reach).
-                // The remaining tiers need ObjectBase, so they run here, and only they: re-running the integrator
-                // would repeat on the main thread the most expensive solve there is, one that ran to maxFlight.
+                // The loop declined (for example, a SAM planned beyond its reach). The other tiers need
+                // ObjectBase, so they run here. Not the integrator again: that would repeat on the main thread the
+                // most expensive solve there is, one that ran to maxFlight.
                 AsyncDeclined++;
                 ModelStats.Stalled();
                 if (r.Unit == null || r.Unit.IsDestroyed || r.Target == null || r.Target.IsDestroyed)
@@ -334,9 +328,9 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Drop everything queued or in flight, on mission end: Unity reuses instance ids, so a late result
-        /// could publish one mission's flight time under another's key. Results still in workers are
-        /// discarded on arrival. Main thread only.
+        /// Drop everything queued or in flight at mission end. Unity reuses instance ids, so a late result could
+        /// publish one mission's flight time under another's key. Results still in workers are discarded on
+        /// arrival. Main thread only.
         /// </summary>
         internal static void ResetQueues()
         {
@@ -344,7 +338,7 @@ namespace AutoTOT
             while (_done.TryDequeue(out _)) { }
             _inFlight.Clear();
             _syncWrittenAt.Clear();
-            // Per mission, so one fault does not keep the census line printing for the rest of the session.
+            // Per mission, so one fault does not keep the census line printing all session.
             Interlocked.Exchange(ref WorkerFaults, 0);
             Interlocked.Exchange(ref WorkerAborts, 0);
             AsyncSuperseded = 0;
@@ -358,10 +352,9 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Worker pool health and result freshness, one line on a sim-time cadence: `oldestInFlight` should
-        /// stay within a tick or two of the solve time (otherwise a key is stranded), and `publishAge` is how
-        /// old the geometry behind a published result is, measured from the main-thread capture. Main thread
-        /// only; silent when the pool is off or idle.
+        /// Worker pool health and freshness, one line on a sim-time cadence. `oldestInFlight` should stay within
+        /// a tick or two of the solve time; more means a stranded key. `publishAge` is the age of a published
+        /// result's geometry, from its main-thread capture. Main thread only; silent when the pool is off or idle.
         /// </summary>
         internal static void LogAsyncCensus()
         {
@@ -389,9 +382,8 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Re-solve a completed request here on the main thread and compare with what the worker
-        /// returned. Exact equality is required: the same input through the same pure code must give
-        /// the same float, so this is not a tolerance check.
+        /// Re-solve a completed request on the main thread and compare with the worker's answer. Exact equality:
+        /// the same input through the same pure code must give the same float. No tolerance.
         /// </summary>
         private static void VerifyAgainstMainThread(SolveRequest r)
         {
@@ -404,7 +396,7 @@ namespace AutoTOT
             }
             catch (Exception e)
             {
-                // A verification run must not turn a fault the worker already absorbed into a tick error.
+                // Verification must not turn a fault the worker already absorbed into a tick error.
                 ModLog.Warn("solve-verify main-thread solve", e);
                 return;
             }
@@ -420,19 +412,19 @@ namespace AutoTOT
         /// <summary>
         /// Cache-only read, for callers that must not block. Main thread only.
         ///
-        /// <para>A cached decline (-1) must look like a miss. <see cref="Kinematic"/> caches whatever the
-        /// tier chain answers, and <see cref="Estimate"/> substitutes the straight-line tier for a decline,
-        /// which this method cannot do because it must not run a tier. Raw, the -1 would reach callers as a
-        /// flight time: the anchor scan would never let the item win, and the release gate would release the
-        /// shot at once. A miss sends both to <see cref="Estimate"/>.</para>
+        /// <para>A cached decline (-1) must look like a miss. <see cref="Kinematic"/> caches whatever the tier
+        /// chain answers, and <see cref="Estimate"/> replaces a decline with the straight-line tier. This method
+        /// must not run a tier, so it cannot do that. A raw -1 would reach callers as a flight time: the item
+        /// could never be anchor, and the release gate would fire at once. A miss sends both to
+        /// <see cref="Estimate"/>.</para>
         /// </summary>
         internal static bool TryCached(ObjectBase unit, string ammoId, ObjectBase target, out float value)
             => TryCached(unit, ammoId, target, out value, out _);
 
         /// <summary>
-        /// As above, plus the value's age in real seconds: the cache is shared, so a hit may be up to the 0.5
-        /// s TTL old, which is 10 sim seconds at the 20x compression cap. A worker's answer is dated to its
-        /// input snapshot, so its age also counts the time it spent queued and solving.
+        /// As above, plus the value's age in real seconds. The cache is shared, so a hit can be up to the 0.5 s
+        /// TTL old: 10 sim seconds at the 20x compression cap. A worker's answer is dated to its snapshot, so
+        /// its age includes queue and solve time.
         /// </summary>
         internal static bool TryCached(ObjectBase unit, string ammoId, ObjectBase target,
                                        out float value, out float ageReal)

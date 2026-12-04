@@ -2,16 +2,18 @@
 
 [← Speed](04-speed.md) · [index](00-index.md) · next: [Accuracy](06-accuracy.md)
 
-`IntegratedEndTimeCore(unit, ap, target)`, in full, with the source's own variable names. Forward
-Euler, fixed `dt = 0.1 s`, returning the intercept time in seconds or −1 to decline.
+`IntegratedEndTimeCore(unit, ap, target)` in full, using the source's variable names. It is forward
+Euler with a fixed `dt = 0.1 s`. It returns the intercept time in seconds, or −1 to decline.
 
 ## 5.1 Setup, once per shot
 
-The division in this chapter is also the threading boundary. Setup reads live game state, so it runs
-on the main thread. The per-step loop in 5.2 reads none, so it is written as a pure function of a
-snapshot and can run on a worker. See "Where the integrator runs" in
-AutoTOT's [`ARCHITECTURE.md`](https://github.com/DatIsKlar/Sea-Power-Auto-Time-on-Target/blob/main/docs/ARCHITECTURE.md). Anything added below that reads the shooter, the target
-or a field the game rewrites during flight belongs in this section, not the next one.
+This split is also the threading boundary. Setup reads live game state, so it runs on the main
+thread. The step loop (5.2) reads none. It is a pure function of a snapshot and can run on a worker
+(see "Where the integrator runs" in AutoTOT's
+[`ARCHITECTURE.md`](https://github.com/DatIsKlar/Sea-Power-Auto-Time-on-Target/blob/main/docs/ARCHITECTURE.md)).
+
+**Rule:** anything that reads the shooter, the target, or a field the game rewrites during flight
+goes in setup, not in the loop.
 
 ```
 EnsureSimLookup()                                   # resolve reflection handles (§2.3)
@@ -151,37 +153,44 @@ return −1                                                            # out of 
 
 ## 5.3 The closest-approach intercept test
 
-The loop does not test for a distance threshold alone. It returns at the step where distance
-**stops decreasing**, or when it reaches the target's hull (a surface ship) or comes inside 3 u
-horizontally (any other target). A pure threshold test would miss
-any flight whose closest approach is wider than the threshold, and would then run to `maxFlight` and
-decline a shot that in fact intercepts.
+The loop returns at the first step where:
 
-**Both horizontal and slant distance have to be receding.** Horizontal distance alone is the wrong
-measure for a round that is diving. A terminal waypoint leaves `AllowExceedingAngleLimits` at its
-default `true` and uses `Immediate` pitch, so a round that launches inside `_terminalApproachDist`
-from altitude is commanded straight down: `usn_agm-84d` fired 10.8 km out from 20,000 ft holds -90
-degrees for eleven seconds with its x and z frozen. Horizontal distance then stops shrinking, and a
-target under way pushes it back up, so the test fired at 7.1 s of a 56.8 s flight.
+- distance **stops decreasing**, or
+- the round reaches the target's hull (a surface ship), or
+- the round is within 3 u horizontally (any other target).
 
-Adding the slant term cannot strand the loop. The test is deferred only while the round is trading
-altitude for no ground progress, and there is a finite amount of altitude to trade; once the round
-levels out the vertical separation goes to zero and slant recedes exactly when horizontal does.
+A threshold test alone would miss any flight whose closest approach is wider than the threshold. It
+would run to `maxFlight` and decline a shot that does intercept.
 
-**The flight time returned is a double sum of the steps.** The loop's `t` is float32, and adding the
-same step to it rounds every sum the same way within a power of two: 0.1 s steps come out 0.015 s long
-by 400 s, 1/60 s steps 0.05 s short by 400 s and 0.1 s short by 600 s. Motion already uses the step
-itself, so only the reported time carried that error, and the loop returns `clock` instead. The
-comparisons inside the loop keep `t`, whose error is far below a step.
+**Both horizontal and slant distance must be growing.** Horizontal distance alone fails for a
+diving round. A terminal waypoint keeps `AllowExceedingAngleLimits` at its default `true` and uses
+`Immediate` pitch. So a round launched from altitude inside `_terminalApproachDist` is commanded
+straight down.
 
-**A surface ship's flight ends at its hull.** Against a `Vessel` the round arrives on the step whose
-segment passes through a box centred on the ship's position and turned to its heading, which is
-where the game's collision cast ends the flight. The test is swept (a slab test on the step's
-segment), because a hypersonic round covers more than a hull's height in one step. Any other target
-keeps the 3 u radius, which against a ship ends the flight up to 200 m and 0.3 s before the hull.
+Example: `usn_agm-84d` fired 10.8 km out from 20,000 ft holds -90° for 11 s with x and z frozen.
+Horizontal distance stops shrinking, and a moving target pushes it back up. A horizontal-only test
+ends that flight at 7.1 s. The real flight lasts 56.8 s.
 
-The box is sized by what the shooter's side knows about the contact, so the estimate uses no more
-than a player could:
+The slant term cannot stall the loop. It only delays the test while the round loses altitude without
+ground progress, and altitude runs out. Once the round levels out, slant and horizontal distance
+grow at the same step.
+
+**The returned flight time is summed in double precision.** The loop's `t` is float32. Adding the
+same step over and over rounds every sum the same way within a power of two. By 400 s, 0.1 s steps
+drift 0.015 s long and 1/60 s steps drift 0.05 s short (0.1 s short by 600 s). Motion uses the step
+itself, so only the reported time drifts. The loop therefore returns `clock`, a double. Comparisons
+inside the loop still use `t`; its error is far smaller than one step.
+
+**Against a surface ship, the flight ends at the hull.** The round arrives on the step whose segment
+passes through a box. The box sits at the ship's position, turned to its heading. That is where the
+game's collision cast ends the flight.
+
+The test is swept (a slab test on the step's segment). A hypersonic round covers more than a hull's
+height in one step, so a point test would miss. Other targets keep the 3 u radius. Against a ship,
+that radius would end the flight up to 200 m and 0.3 s before the hull.
+
+The box size depends on what the shooter's side knows about the contact. The estimate never uses
+more than a player could know:
 
 | contact | hull |
 |---|---|
@@ -189,4 +198,4 @@ than a player could:
 | held by a sensor whose label shows a size class (every sensor but passive sonar and ESM) | the representative hull of that class ([§2](02-parameters.md)) |
 | passive sonar or ESM only, or not held by any sensor now | the `Medium` class's hull |
 
-The hull only ends the estimate's flight; nothing about it is shown.
+The hull only ends the estimate's flight. Nothing about it is shown to the player.

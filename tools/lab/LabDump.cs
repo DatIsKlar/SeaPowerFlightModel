@@ -31,17 +31,16 @@ namespace AutoTOT.Lab
         }
 
         /// <summary>
-        /// Rebuilds the ammunition object by field, because the game populates it from an ini at
-        /// load and there is no constructor that takes values.
+        /// Rebuilds the ammunition object field by field. The game fills it from an ini, and there is no
+        /// constructor that takes values.
         /// </summary>
         private static AmmunitionParameters BuildAmmo(Dictionary<string, string> kv)
         {
             var ap = new AmmunitionParameters();
             Type t = typeof(AmmunitionParameters);
 
-            // MinVelocity is not stored: the game computes it as min(_maxVelocityInKnots * 0.33,
-            // 600), so setting the max speed below reproduces it. The dump still records it, and
-            // the check after this block confirms the reconstruction agrees with what was logged.
+            // MinVelocity is not stored. The game computes min(_maxVelocityInKnots * 0.33, 600), so setting the
+            // max speed reproduces it. The dump records it anyway, and the check below compares the two.
             SetMember(t, ap, "LiftFactor", F(kv, "Ammo.LiftFactor"));
             SetMember(t, ap, "_acceleration", F(kv, "Ammo.Acceleration"));
             SetMember(t, ap, "_accelerationTime", F(kv, "Ammo.AccelerationTime"));
@@ -49,8 +48,7 @@ namespace AutoTOT.Lab
             SetMember(t, ap, "_sustainerBurnTime", F(kv, "Ammo.SustainerBurnTime"));
             SetMember(t, ap, "_maxVelocityInKnots", F(kv, "Ammo.MaxVelocityInKnots"));
 
-            // Kinematics is derived too: the game reads a nullable bool out of the ini and
-            // reports Full only when it is explicitly true.
+            // Kinematics is derived too: the ini holds a nullable bool, and only an explicit true gives Full.
             string kin = kv.GetValueOrDefault("Ammo.Kinematics", "None");
             SetMember(t, ap, "_useKinematics", (bool?)(kin == "Full"));
 
@@ -74,26 +72,23 @@ namespace AutoTOT.Lab
             if (kv.ContainsKey("Ammo.TerminalVerticalTurnRate"))
                 SetMember(t, ap, "_terminalVerticalTurnRate", F(kv, "Ammo.TerminalVerticalTurnRate"));
 
-            // Captures made before optimized loft altitude was recorded can still be replayed:
-            // these are the immutable ammunition inputs consumed by SearchOptimalLoftAltitude and
-            // BuildAltitudeNodes. They are reconstructed from values already present in the dump;
-            // no measured outcome is consulted.
+            // Captures from before the optimized loft altitude was recorded can still replay. These are the
+            // ammo inputs SearchOptimalLoftAltitude and BuildAltitudeNodes read, rebuilt from values in the dump.
+            // No measured outcome is used.
             if (!B(kv, "NonKin") && B(kv, "Lofting"))
             {
                 SetMember(t, ap, "_ammunitionFileName", kv.GetValueOrDefault("AmmoLabel", ""));
                 bool optimizeLoft = kv.ContainsKey("Ammo.OptimizeLoftAlt")
                     ? B(kv, "Ammo.OptimizeLoftAlt")
-                    // The game's ini default is true. A new-format RIM-174B capture confirms that
-                    // family uses the default too: its long shot resolves near the ceiling while
-                    // its short shot resolves to 0.5u. Treating every legacy RIM as false made the
-                    // short capture replay a 499u loft it never flew.
+                    // The ini default is true. A new-format RIM-174B capture confirms that family uses it: the long
+                    // shot resolves near the ceiling, the short one to 0.5 u. Treating legacy RIMs as false made
+                    // the short capture replay a 499 u loft it never flew.
                     : true;
                 SetMember(t, ap, "_optimizeLoftAlt", optimizeLoft);
                 SetMember(t, ap, "_maxLoftAltUnity", F(kv, "LoftAlt"));
-                // Unless the special high-ballistic 90-degree boost was selected, BoostClimbDeg
-                // is the loaded MaxLoftAngle itself and is stronger evidence than a hand-edited
-                // backfill. This catches rim-174b: its capture says boost 80 / highBallistic false,
-                // while the later backfill incorrectly assigned the default 30-degree tangent.
+                // Unless the 90° high-ballistic boost was selected, BoostClimbDeg IS the loaded MaxLoftAngle, which
+                // beats a hand-edited backfill. Catches rim-174b: its capture says boost 80, highBallistic false,
+                // but the backfill wrongly assigned the default 30°.
                 float maxLoftAngle = !B(kv, "IsHighBallisticLofter") && F(kv, "BoostClimbDeg") > 0f
                     ? F(kv, "BoostClimbDeg") : TanToDegrees(F(kv, "LoftClimbTan"));
                 SetMember(t, ap, "_maxLoftAngle", maxLoftAngle);
@@ -104,10 +99,9 @@ namespace AutoTOT.Lab
                 SetMember(t, ap, "_maxFlightTime", F(kv, "MaxFlight"));
                 SetMember(t, ap, "_terminalLoft", B(kv, "IsTerminalLoft"));
                 SetMember(t, ap, "_terminalApproachDist", F(kv, "TermDist"));
-                // TermAlt in these old dumps is ResolveStageProfile's fallback, not necessarily
-                // the raw ammunition field. A non-terminal-loft round with no final-flight leg and
-                // TermAlt equal to its loft ceiling (rim-174b) came from an unset TerminalAlt; using
-                // the fallback here invents a second climb and truncates the Kappa waypoint.
+                // In these old dumps TermAlt is ResolveStageProfile's fallback, not always the raw field. A
+                // non-terminal-loft round with no final-flight leg and TermAlt equal to its loft ceiling (rim-174b)
+                // had TerminalAlt unset. Using the fallback would invent a second climb and cut the Kappa waypoint.
                 bool rawTerminalAltUnset = !B(kv, "IsTerminalLoft") &&
                     F(kv, "FinalFlightDist") <= 0f &&
                     Mathf.Abs(F(kv, "TermAlt") - F(kv, "LoftAlt")) <
@@ -164,9 +158,8 @@ namespace AutoTOT.Lab
             Mathf.Atan(tangent) * Mathf.Rad2Deg;
 
         /// <summary>
-        /// Recreate the launch-time TuneWaypoints result for the small set of historical SAM
-        /// captures whose loft angles were already backfilled from their ammunition INIs. New
-        /// captures carry ConfiguredLoftAlt plus resolved AltNodes and bypass this path.
+        /// Recreate the launch-time TuneWaypoints result for the few old SAM captures whose loft angles were
+        /// backfilled from their INIs. New captures carry ConfiguredLoftAlt and resolved AltNodes and skip this.
         /// </summary>
         private static void RetuneLegacyLoft(Dictionary<string, string> kv,
                                              AmmunitionParameters ap)
@@ -194,8 +187,8 @@ namespace AutoTOT.Lab
             });
             resolved = Mathf.Clamp(resolved, floor, configured);
 
-            // The model's copy of BuildAltitudeNodes, identical to the game's (tools/lab nodecheck), so legacy
-            // captures replay on 0.9.0 DLLs, which no longer offer the 6-parameter method.
+            // The model's copy of BuildAltitudeNodes (identical to the game's, per nodecheck), so legacy captures
+            // replay on 0.9.0 DLLs, which lack the 6-parameter method.
             var nodes = FlightTime.AltitudeNodes(ap, Mathf.Max(launchPos.y, 0f), F(kv, "TargetAlt0"),
                                                  F(kv, "FlatDistTotal"), resolved, out float loftEndFlat);
             if (nodes == null || nodes.Count < FlightTime.SampledCurveMinimumNodeCount)
@@ -209,10 +202,9 @@ namespace AutoTOT.Lab
         }
 
         /// <summary>
-        /// Recomputes the descent angle the way ResolveStageProfile now does, for a capture that
-        /// carries the raw ammunition angle. Older captures recorded only the derived value and
-        /// keep it, the same rule the raw terminal-altitude fields follow: read a raw field where
-        /// the capture has one, never backfill a default where it does not.
+        /// Recompute the descent angle as ResolveStageProfile does, for a capture with the raw ammo angle. Older
+        /// captures keep their derived value. Same rule as the raw terminal-altitude fields: read a raw field if
+        /// present, never backfill a default.
         /// </summary>
         private static float CandidateDescentDeg(Dictionary<string, string> kv)
         {
@@ -224,17 +216,15 @@ namespace AutoTOT.Lab
         }
 
         /// <summary>
-        /// The seeker range that opens and closes the drag brake, mirroring
-        /// FlightTime.Integrator.ResolveSeekerBrakeRange. A capture that recorded the resolved
-        /// value is believed; one that carries the raw ammunition fields is recomputed from them,
-        /// which is what lets the stored corpus be scored against this rule at all; anything older
+        /// The seeker range that opens and closes the drag brake, as in
+        /// FlightTime.Integrator.ResolveSeekerBrakeRange. A recorded value is used as is. A capture with the raw
+        /// ammo fields is recomputed from them, so the stored corpus can be scored on this rule. Anything older
         /// returns -1 and replays the altitude gate it was flown with.
         /// </summary>
         private static float SeekerBrakeRange(Dictionary<string, string> kv)
         {
-            // A capture from earlier on 2026-09-13 recorded 0 for "no window", which now reads as
-            // "not known". Both fall back to the older altitude gate, so the reinterpretation is in
-            // the safe direction and no stored round changes behaviour.
+            // Some early captures recorded 0 for "no window", which now means "unknown". Both fall back to the
+            // altitude gate, so no stored round changes behaviour.
             if (kv.ContainsKey("SeekerBrakeRange")) return F(kv, "SeekerBrakeRange");
             if (!kv.ContainsKey("Ammo.TargetMemory") ||
                 !kv.ContainsKey("Ammo.MidCourseCorrection") ||
@@ -250,11 +240,10 @@ namespace AutoTOT.Lab
         }
 
         /// <summary>
-        /// What the stage switches are measured to, mirroring the mod's setup. A capture that recorded
-        /// it is believed. An older one is derived from its raw fields by the mod's own
-        /// FlightTime.ResolveSwitchTarget, and replays the older law where a field the lead reads is
-        /// missing, which is every capture before rich-flight-v3. AUTOTOT_NO_LEAD_SWITCH=1 turns the
-        /// rule off for an A/B.
+        /// What the stage switches are measured to, as in the mod's setup. A recorded value is used as is. An
+        /// older capture derives it from raw fields with FlightTime.ResolveSwitchTarget, and uses the older rule
+        /// if a field the lead reads is missing (every capture before rich-flight-v3). AUTOTOT_NO_LEAD_SWITCH=1
+        /// turns it off for an A/B.
         /// </summary>
         private static FlightTime.SwitchTarget StageSwitchTargetOf(Dictionary<string, string> kv)
         {
@@ -265,8 +254,8 @@ namespace AutoTOT.Lab
             if (!kv.ContainsKey("Ammo.MaxLoftAltUnity") ||
                 !kv.ContainsKey("Ammo.FinalFlightPhaseMaxAngle") ||
                 !kv.ContainsKey("Ammo.MidCourseCorrection")) return FlightTime.SwitchTarget.ShipCentre;
-            // A capture from before the field does not say whether its target was airborne. Every one
-            // was fired at a ship, whose recorded position sits within a unit of the sea.
+            // Older captures do not say whether the target was airborne. All were fired at ships, recorded within a
+            // unit of the sea.
             bool airTarget = Mathf.Abs(V3(kv, "TargetPos").y) >= 1f;
             // AmmunitionParameters: only RadioCommand and Datalink set AllowsLauncherGuidance.
             string mcc = kv["Ammo.MidCourseCorrection"];
@@ -308,8 +297,8 @@ namespace AutoTOT.Lab
                     : terminalLinear && legacyRawTerminalUnset
                         ? F(kv, "TargetAlt0")
                         : F(kv, "TermAlt");
-            // The game's terminal delay, TerminalDelay or 0.8 of the time to fly the minimum launch range.
-            // Captures before TerminalDelaySec have neither; an enriched copy may add both ammunition fields.
+            // The game's terminal delay: TerminalDelay, or 0.8 of the time to fly the minimum launch range. Captures
+            // before TerminalDelaySec have neither; an enriched copy may add both fields.
             float terminalDelay = kv.ContainsKey("Ammo.TerminalDelay") ? F(kv, "Ammo.TerminalDelay") : -1f;
             float terminalDelaySec = kv.ContainsKey("TerminalDelaySec") ? F(kv, "TerminalDelaySec")
                 : terminalDelay >= 0f ? terminalDelay
@@ -354,8 +343,8 @@ namespace AutoTOT.Lab
                 TargetAlt0 = F(kv, "TargetAlt0"),
                 TargetPos = V3(kv, "TargetPos"),
                 TargetVel = V3(kv, "TargetVel"),
-                // A capture from before the field solved on the reported velocity itself, so its
-                // TargetVel is the reported value. score rounds TargetVel afterwards, not this.
+                // Older captures solved on the reported velocity, so TargetVel is the reported value. score rounds
+                // TargetVel later, not this.
                 TargetVelReported = kv.ContainsKey("TargetVelReported")
                     ? V3(kv, "TargetVelReported") : V3(kv, "TargetVel"),
                 StageSwitchTarget = StageSwitchTargetOf(kv),
@@ -375,8 +364,8 @@ namespace AutoTOT.Lab
                 TerminalVerticalTurnRate = kv.ContainsKey("TerminalVerticalTurnRate")
                     ? F(kv, "TerminalVerticalTurnRate") : F(kv, "TurnRateBase"),
                 TerminalDelaySec = terminalDelaySec,
-                // The recorded hull. A capture from before the hull rule has no HullSource; score and
-                // pathcmp give it its target name's median hull (see ReplayHull).
+                // The recorded hull. Older captures have no HullSource; score and pathcmp give them the target
+                // name's median hull (see ReplayHull).
                 Hull = kv.ContainsKey("HullLengthU")
                     ? new FlightTime.HullBox(V3(kv, "HullAxis"), F(kv, "HullLengthU"), F(kv, "HullBeamU"),
                                              F(kv, "HullHeightU"))
@@ -398,8 +387,8 @@ namespace AutoTOT.Lab
             };
         }
 
-        /// <summary>Raw fields Missile.CreateWaypointConfigs reads. A capture that lacks any of
-        /// them flies the older altitude law, exactly as it did before the route was ported.</summary>
+        /// <summary>Raw fields Missile.CreateWaypointConfigs reads. A capture missing any of them flies the older
+        /// altitude law.</summary>
         private static readonly string[] RouteFields =
         {
             "Ammo.MaxLoftAltUnity", "Ammo.MaxLoftAngle", "Ammo.LoftToSkim",
@@ -410,9 +399,9 @@ namespace AutoTOT.Lab
             "Ammo.TerminalDiveDistance", "Ammo.TargetType", "Ammo.TerrainFollowFlight",
         };
 
-        /// <summary>Rebuild the waypoint route the same way the mod's setup does. The capture does
-        /// not record whether the target was airborne, so an AAW round stands in for that test;
-        /// every non-kinematic round in the corpus was fired at a ship.</summary>
+        /// <summary>Rebuild the waypoint route as the mod's setup does. The capture does not record whether the
+        /// target was airborne, so an AAW round stands in for that test (every non-kinematic round in the corpus
+        /// was fired at a ship).</summary>
         private static FlightTime.WaypointLeg[] Legs(Dictionary<string, string> kv)
         {
             if (RouteFields.Any(k => !kv.ContainsKey(k))) return null;
@@ -433,8 +422,8 @@ namespace AutoTOT.Lab
                 // Every recorded target is a ship, so GroupSize alone decides leadership.
                 F(kv, "Ammo.MaxGroupSize") > 1f && kv.ContainsKey("Ammo.GroupLeaderAltUnity")
                     ? F(kv, "Ammo.GroupLeaderAltUnity") : -1f);
-            // A v3 capture records the route the mod built in game. The two must agree, or the
-            // replay is not replaying what the round was solved with.
+            // A v3 capture records the route the mod built. They must agree, or the replay is not replaying what
+            // the round was solved with.
             if (kv.TryGetValue("WaypointLegs", out string recorded) && legs != null)
             {
                 string rebuilt = string.Join(";", legs.Select(l => l.ToString()));

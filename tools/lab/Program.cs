@@ -11,21 +11,18 @@ using UnityEngine;
 namespace AutoTOT.Lab
 {
     /// <summary>
-    /// Replays a solver input captured in game, at whatever integration step sizes are asked for.
+    /// Replays a solver input captured in game, at any integration step sizes asked for.
     ///
-    /// Every solve here uses the identical inputs, so a difference between two rows is caused by
-    /// the step size and nothing else. That is what the in-game route could not give us: two
-    /// flights are never fired from the same position at the same instant, and each round draws its
-    /// own random motor performance, both of which move the answer by more than the effect being
-    /// measured.
+    /// Every solve uses identical inputs, so a difference between two rows comes from the step size alone. In
+    /// game that is impossible: no two flights start from the same position at the same instant, and each
+    /// round rolls its own motor performance. Both effects are bigger than what is being measured.
     ///
     /// Usage:
     ///   autotot-lab &lt;dump-dir-or-file&gt; [step ...]
     ///
-    /// This file holds the entry point and the command dispatch. The commands live beside it:
-    /// LabScore.cs (score, parity), LabCorpus.cs (import, index), LabInspect.cs (trace, climb, the
-    /// bare replay), LabSelfTest.cs (selftest), and LabDump.cs (reading a capture back into a
-    /// SolveInput).
+    /// This file holds the entry point and command dispatch. Commands: LabScore.cs (score, parity),
+    /// LabCorpus.cs (import, index), LabInspect.cs (trace, climb, bare replay), LabSelfTest.cs (selftest),
+    /// LabDump.cs (reading a capture back into a SolveInput).
     /// </summary>
     internal static partial class Program
     {
@@ -34,8 +31,7 @@ namespace AutoTOT.Lab
         private const float SerializedValueTolerance = 0.01f;
         private const float SteadyStepRelativeTolerance = 0.01f;
 
-        // 0.1 is production. 0.0166667 and 0.0333333 are the game's own 60 Hz and 30 Hz physics
-        // steps, which is the comparison the experiment is about.
+        // 0.1 is production. 0.0166667 and 0.0333333 are the game's 60 Hz and 30 Hz physics steps.
         private static readonly float[] DefaultSteps = { 0.1f, 0.05f, 0.0333333f, 0.0166667f, 0.005f };
 
         private static int Main(string[] args)

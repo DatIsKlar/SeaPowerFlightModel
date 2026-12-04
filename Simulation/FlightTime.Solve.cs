@@ -8,59 +8,56 @@ namespace AutoTOT
     {
         /// <summary>
         /// Everything the step loop needs, as plain values. The loop reads no Unity API and no mutable game
-        /// state: every <c>transform</c> read, and the one <c>AmmunitionParameters</c> field the game writes
-        /// at runtime (<c>_finalFlightPhaseAltUnity</c>, read in <c>ResolveStageProfile</c>), happens in
-        /// setup on the main thread, so <see cref="Solve"/> is a pure function of its input and can run off
-        /// the main thread. Fields the loop mutates are carried as their initial values and unpacked into locals.
+        /// state, so <see cref="Solve"/> is a pure function and can run off the main thread. Setup does all
+        /// <c>transform</c> reads, and reads the one ammo field the game writes at runtime
+        /// (<c>_finalFlightPhaseAltUnity</c>, in <c>ResolveStageProfile</c>). Fields the loop changes hold
+        /// their starting values and are copied into locals.
         /// </summary>
         internal readonly struct SolveInput
         {
             internal Vector2[] AltNodes { get; init; }
             internal string AmmoLabel { get; init; }
             internal float BoostClimbDeg { get; init; }
-            /// <summary>Deceleration in knots per second, a rate so the step size stays a parameter of the
-            /// loop.</summary>
+            /// <summary>Deceleration in knots per second. A rate, so the step size stays a loop parameter.</summary>
             internal float DecelRate { get; init; }
-            /// <summary>Seeker range that opens and closes the drag brake window, in Unity units. Negative:
-            /// no window can exist. Zero: not known (an initializer that omits it, or an older capture),
-            /// which falls back to the altitude gate; the safe reading is the default one.</summary>
+            /// <summary>Seeker range (Unity units) that opens and closes the drag brake window.
+            /// Negative: no window can exist. Zero: unknown (older capture or omitted), so the altitude
+            /// gate is used instead.</summary>
             internal float SeekerBrakeRangeU { get; init; }
             internal float DescentDeg { get; init; }
             internal float DescentOnsetDeg { get; init; }
             internal float DragFactor { get; init; }
             /// <summary>Altitude of the outer cruise leg, outside <see cref="FinalFlightDist"/>.</summary>
             internal float CruiseAlt { get; init; }
-            /// <summary>Where the final-flight leg begins, and the altitude it commands. 0 dist = no
-            /// such leg, and the switch is inert. See FlightTime.Integrator.ResolveStageProfile.</summary>
+            /// <summary>Where the final-flight leg begins, and its altitude. Dist 0 = no such leg. See
+            /// FlightTime.Integrator.ResolveStageProfile.</summary>
             internal float FinalFlightAlt { get; init; }
             internal float FinalFlightDist { get; init; }
             internal float FinalDist { get; init; }
             internal float FlatDistTotal { get; init; }
             internal float InitialPhaseDur { get; init; }
-            /// <summary>The launch-state controller lowers a sufficiently nose-high launch at
-            /// exactly six degrees per second while the initial phase is active.</summary>
+            /// <summary>During the initial phase, the launch-state controller lowers a nose-high launch
+            /// at exactly 6°/s.</summary>
             internal bool PerformsSlightBallisticInitialFlight { get; init; }
             internal bool IsAir { get; init; }
             internal bool IsHighBallisticLofter { get; init; }
             internal bool IsTerminalLoft { get; init; }
             internal float LaunchPitch { get; init; }
-            /// <summary>The ammunition's declared loft ceiling before the live missile's
-            /// range-dependent waypoint tuning.</summary>
+            /// <summary>The declared loft ceiling, before the live missile's range-dependent tuning.</summary>
             internal float ConfiguredLoftAlt { get; init; }
-            /// <summary>The altitude selected by MissileSimulator.SearchOptimalLoftAltitude.
-            /// This is the LoftHeight the live Kappa waypoint actually receives.</summary>
+            /// <summary>The altitude MissileSimulator.SearchOptimalLoftAltitude picks: the LoftHeight the
+            /// live Kappa waypoint actually gets.</summary>
             internal float LoftAlt { get; init; }
-            /// <summary>Launch range outside which the round enters the loft at all. 0 = no
-            /// sea-skimming boundary, so it always lofts.</summary>
+            /// <summary>The round only lofts if launched outside this range. 0 = no sea-skimming boundary,
+            /// so it always lofts.</summary>
             internal float LoftEntryDist { get; init; }
-            /// <summary>Flat distance inside which loft speed ends, when the ordinary stage boundary
-            /// does not apply. 0 = no hold. See FlightTime.Integrator.ResolveLoftSpeedHoldDist.</summary>
+            /// <summary>Flat distance where loft speed ends, when the normal stage boundary does not apply.
+            /// 0 = no hold. See FlightTime.Integrator.ResolveLoftSpeedHoldDist.</summary>
             internal float LoftSpeedHoldDist { get; init; }
             internal float LoftVelKn { get; init; }
-            /// <summary>Loft-profile inputs for a NON-cruise round: the two slopes that form the
-            /// tent, whether the ammunition uses the ballistic variant, and the launch altitude the
-            /// climb is measured from. Unused when <see cref="NonKin"/> is true, which is the game's
-            /// own CruiseMissile test. See FlightTime.LoftProfileAltU.</summary>
+            /// <summary>Loft-profile inputs for a NON-cruise round: the two tent slopes, the ballistic
+            /// flag, and the launch altitude the climb starts from. Unused when <see cref="NonKin"/> (the
+            /// game's CruiseMissile test). See FlightTime.LoftProfileAltU.</summary>
             internal bool BallisticLoft { get; init; }
             internal float LoftClimbTan { get; init; }
             internal float LoftDescentTan { get; init; }
@@ -72,25 +69,24 @@ namespace AutoTOT
             internal float TargetAlt0 { get; init; }
             internal Vector3 TargetPos { get; init; }
             internal Vector3 TargetVel { get; init; }
-            /// <summary>The target's own <c>_velocityVecInUnity</c>, before
-            /// <see cref="FlightTime.TargetMapVelocity(SeaPower.ObjectBase, out float)"/> rounding and the
-            /// evasive boost: the velocity the round believes in, which the step loop leads and dead-reckons
-            /// the switch point with (FlightTime.Lead.cs).</summary>
+            /// <summary>The target's raw <c>_velocityVecInUnity</c>, without
+            /// <see cref="FlightTime.TargetMapVelocity(SeaPower.ObjectBase, out float)"/> rounding or the
+            /// evasive boost. This is the velocity the round believes in; the loop leads and dead-reckons the
+            /// switch point with it (FlightTime.Lead.cs).</summary>
             internal Vector3 TargetVelReported { get; init; }
-            /// <summary>What the distance-keyed stage and waypoint switches are measured to. The
-            /// default, <see cref="SwitchTarget.ShipCentre"/>, is the older law.</summary>
+            /// <summary>What the stage and waypoint switch distances are measured to. The default,
+            /// <see cref="SwitchTarget.ShipCentre"/>, is the older rule.</summary>
             internal SwitchTarget StageSwitchTarget { get; init; }
-            /// <summary>Slant range inside which a dead-reckoning round's seeker locks, once its
-            /// terminal phase has started. 0 = it never locks.</summary>
+            /// <summary>Once its terminal phase has started, a dead-reckoning round's seeker locks inside
+            /// this slant range. 0 = never locks.</summary>
             internal float SeekerLockRangeU { get; init; }
-            /// <summary><c>_maxLoftAltUnity</c> at setup, for the lead's average speed. Captured rather
-            /// than read in the loop: the game rewrites it at launch for two loft modes
-            /// (Missile.cs:1792-1800).</summary>
+            /// <summary><c>_maxLoftAltUnity</c> at setup, for the lead's average speed. Captured here
+            /// because the game rewrites it at launch for two loft modes (Missile.cs:1792-1800).</summary>
             internal float LeadLoftAltU { get; init; }
             /// <summary><c>_finalFlightPhaseMaxAngle</c>, the descent angle the lead reads.</summary>
             internal float LeadFinalAngleDeg { get; init; }
-            /// <summary>The physics step <see cref="TargetVel"/> was rounded at, 0 when the target is
-            /// not a surface ship and nothing was rounded. Written to the capture only.</summary>
+            /// <summary>The physics step <see cref="TargetVel"/> was rounded at; 0 if the target is not a
+            /// surface ship. Capture only.</summary>
             internal float TargetMoveStep { get; init; }
             /// <summary>True when the live kinematic terminal waypoint uses Linear pitch mode.
             /// Its endpoint is <see cref="TermAlt"/>.</summary>
@@ -108,56 +104,55 @@ namespace AutoTOT
             /// ammunition's TerminalDelay, or 0.8 of the time to fly its minimum launch range
             /// (Missile.cs:487-491 with :52).</summary>
             internal float TerminalDelaySec { get; init; }
-            /// <summary>The target's hull, which ends the flight where the round enters it; null (an air
-            /// or submerged target) keeps the 3 u stop.</summary>
+            /// <summary>The target's hull; the flight ends where the round enters it. Null (air or
+            /// submerged target) keeps the 3 u stop.</summary>
             internal HullBox Hull { get; init; }
-            /// <summary>Why the hull has its size, for the capture: "identified", "size" and the contact's
-            /// size class, "noise", "no track", "size unknown", or "none" without a hull.</summary>
+            /// <summary>Why the hull has its size, for the capture: "identified", "size" plus the size
+            /// class, "noise", "no track", "size unknown", or "none".</summary>
             internal string HullSource { get; init; }
             internal bool TrackDiag { get; init; }
-            /// <summary>The rate every ordinary turn is budgeted at: the ammunition's
-            /// <c>MaxTurnRate</c>, plus the banking roll addend where that applies.</summary>
+            /// <summary>Turn budget for every ordinary turn: <c>MaxTurnRate</c>, plus the banking roll
+            /// addend where it applies.</summary>
             internal float TurnRate { get; init; }
-            /// <summary>Turn-rate floor for the ToBearing window only, the ammunition's <c>LaunchTurnRate</c>
-            /// unclamped; 0 (the default, all but three shipped ammunition) applies no floor. See
+            /// <summary>Turn-rate floor during ToBearing only: <c>LaunchTurnRate</c>, unclamped. 0 (the
+            /// default; all but three shipped ammunition) means no floor. See
             /// FlightTime.Integrator.ResolveToBearingTurnRate.</summary>
             internal float ToBearingTurnRate { get; init; }
-            /// <summary>The <c>MaxTurnRate</c> part of <see cref="TurnRate"/>, without the banking
-            /// roll addend. The G-derate applies to this part alone, because the mover derates
-            /// before it spends the separate hardcoded roll budget.</summary>
+            /// <summary><see cref="TurnRate"/> without the banking addend. The G-derate applies to this
+            /// part only, because the mover derates before spending its separate hardcoded roll budget.</summary>
             internal float TurnRateBase { get; init; }
-            /// <summary>Speed above which the G-limit starts cutting the turn rate, precomputed so
-            /// the step loop pays one compare. 0 = the ammunition can never reach its own limit, so
-            /// the derate is off. See FlightTime.Integrator.ResolveTurnDerateThreshold.</summary>
+            /// <summary>Speed above which the G-limit cuts the turn rate. Precomputed so each step is one
+            /// compare. 0 = the round can never reach its limit, so the derate is off. See
+            /// FlightTime.Integrator.ResolveTurnDerateThreshold.</summary>
             internal float TurnDerateThresholdKn { get; init; }
             internal Quaternion Att { get; init; }
             internal Vector3 LaunchHeading { get; init; }
             internal Vector3 Pos { get; init; }
-            /// <summary>Flat distance from launch to the end of the Kappa waypoint. This can be
-            /// shorter than the shot when a non-terminal-loft round has a terminal waypoint.</summary>
+            /// <summary>Flat distance from launch to the end of the Kappa waypoint. Shorter than the shot
+            /// when a non-terminal-loft round has a terminal waypoint.</summary>
             internal float KappaEndFlat { get; init; }
             internal float VelKnots { get; init; }
             /// <summary>The non-kinematic waypoint route, or null to fly the older altitude-command
             /// law. See FlightTime.Waypoints.cs.</summary>
             internal WaypointLeg[] Legs { get; init; }
-            /// <summary>The round will lead its missile group, and cash the group in on entering
+            /// <summary>The round leads its missile group and hands the group off on entering
             /// TerminalApproach. See the route handling in Solve.</summary>
             internal bool GroupLeader { get; init; }
         }
 
 #if AUTOTOT_OFFLINE
         /// <summary>
-        /// Per-round thrust multiplier for a replay. The game rolls one per missile (Missile.cs:62); the
-        /// estimator cannot know it and assumes 1.0, but a replay scored against one recorded flight can set
-        /// that flight's value. Offline only.
+        /// Per-round thrust multiplier for a replay. The game rolls one per missile (Missile.cs:62). The
+        /// estimator cannot know it and uses 1.0; a replay of a recorded flight can use that flight's value.
+        /// Offline only.
         /// </summary>
         internal static float OfflineMotorScale = 1f;
 
-        /// <summary>Offline counterfactual for tools/lab: the game's motor clock is
-        /// <c>GameTime.missionElapsedTime</c>, which advances once per rendered frame, so every tick of
-        /// a frame reads the clock as the frame began. When set, a tick before the last entry reads the
-        /// latest entry at or before it (recorded frame starts, seconds since launch); a later tick
-        /// reads its own time less <see cref="OfflineThrustClockLagSec"/>, floored at zero.</summary>
+        /// <summary>Offline counterfactual for tools/lab. The game's motor clock
+        /// (<c>GameTime.missionElapsedTime</c>) advances once per rendered frame, so every tick in a frame
+        /// reads the frame's start time. When set (recorded frame starts, seconds since launch): a tick
+        /// before the last entry reads the latest entry at or before it. A later tick reads its own time
+        /// minus <see cref="OfflineThrustClockLagSec"/>, floored at zero.</summary>
         internal static float[] OfflineThrustFrameClock;
         internal static float OfflineThrustClockLagSec;
 
@@ -174,11 +169,10 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// A round's recorded physics-step timeline, so a replay flies the steps the round flew instead of
-        /// their average. The game adapts its step between 60 Hz and 30 Hz on frame rate; the outcome writer
-        /// records every change as "t:step". Times are flight seconds since launch, ascending, each step
-        /// holding until the next; the first entry, recorded a few tenths of a second after launch, is taken
-        /// to hold from t = 0.
+        /// A round's recorded physics-step timeline, so a replay flies the steps the round flew, not their
+        /// average. The game switches between 60 Hz and 30 Hz with frame rate, and the outcome writer records
+        /// each change as "t:step". Times are seconds since launch, ascending; each step holds until the next.
+        /// The first entry is recorded a few tenths of a second after launch and is treated as holding from 0.
         /// </summary>
         internal sealed class OfflineStepSchedule
         {
@@ -208,59 +202,58 @@ namespace AutoTOT
             }
         }
 
-        /// <summary>Set for one replay and cleared afterwards, like <see cref="OfflineMotorScale"/>; null
-        /// flies a constant step.</summary>
+        /// <summary>Set for one replay, then cleared (like <see cref="OfflineMotorScale"/>). Null flies a
+        /// constant step.</summary>
         internal static OfflineStepSchedule OfflineSteps;
 
-        /// <summary>Counterfactual Q: the arrival time is interpolated inside the step (the hull's slab entry
-        /// fraction or the 3 u crossing) instead of taking the start of the first step inside.</summary>
+        /// <summary>Counterfactual Q: interpolate the arrival inside the step (hull slab entry fraction or
+        /// the 3 u crossing), instead of using the start of the first step inside.</summary>
         internal static bool OfflineArrivalInterp;
 
-        /// <summary>Counterfactual R: each step moves by the velocity the game realises when it adds the
-        /// increment to a float32 position once per physics tick (GameMath.TranslateRoundedVelocity at
-        /// <see cref="OfflineGameStep"/>), accumulated in double so the model does not round on its own grid.</summary>
+        /// <summary>Counterfactual R: each step moves at the velocity the game realises on its float32 grid
+        /// per physics tick (GameMath.TranslateRoundedVelocity at <see cref="OfflineGameStep"/>). Summed in
+        /// double, so the model does not round on its own grid.</summary>
         internal static bool OfflineGameRounding;
 
-        /// <summary>Counterfactual K: while a kinematic round's motor burns, thrust and drag are integrated in
-        /// <see cref="OfflineGameStep"/> substeps inside each step, and the step moves at their mean speed.</summary>
+        /// <summary>Counterfactual K: while a kinematic motor burns, integrate thrust and drag in
+        /// <see cref="OfflineGameStep"/> substeps, and move each step at their mean speed.</summary>
         internal static bool OfflineMotorSubsteps;
 
-        /// <summary>Offline counterfactual: substep only the step in which the motor burns out, where
+        /// <summary>Offline counterfactual: substep only the burnout step. There,
         /// MissileSimulator.CalculateThrustOverTime returns remainingTime * timeWindow instead of
-        /// remainingTime times the sustainer acceleration, so a 0.1 s window loses up to six times what the
-        /// game's 1/60 s tick loses.</summary>
+        /// remainingTime * sustainer acceleration, so a 0.1 s window loses up to six times what the game's
+        /// 1/60 s tick loses.</summary>
         internal static bool OfflineBurnoutSubsteps;
 
 
         /// <summary>The game physics step counterfactuals R and K use; the lab sets it per replay.</summary>
         internal static float OfflineGameStep = 1f / 60f;
 
-        /// <summary>Flat distance from the ship's centre at which the last offline replay ended, -1 when
-        /// it did not arrive.</summary>
+        /// <summary>Flat distance from the ship's centre where the last replay ended; -1 if it did not
+        /// arrive.</summary>
         internal static float OfflineArrivalFlatU = -1f;
 
-        /// <summary>The round's height above the ship's centre on the first step inside 3 u, where the
-        /// older arrival test ends a flight; NaN when it never got there.</summary>
+        /// <summary>Height above the ship's centre on the first step inside 3 u (where the older arrival
+        /// test ends a flight). NaN if it never got there.</summary>
         internal static float OfflineHeightAtCloseU = float.NaN;
 
-        /// <summary>Offline diagnostic for tools/lab `pathcmp`: when set, each step of the next replay
-        /// appends its time, flat distance to the target's centre, height above it, speed and pitch.</summary>
+        /// <summary>For tools/lab `pathcmp`: when set, each step of the next replay appends time, flat
+        /// distance to the target's centre, height above it, speed and pitch.</summary>
         internal static System.Collections.Generic.List<(float T, float Flat, float Height, float Kn, float Pitch)> OfflinePath;
 
-        /// <summary>Offline diagnostic for tools/lab `stepcmp --raw`: when set, each step of the next replay
-        /// appends the flat offset to the predicted target at the step's start, the horizontal direction it
-        /// flies, and the direction it wanted.</summary>
+        /// <summary>For tools/lab `stepcmp --raw`: when set, each step of the next replay appends the flat
+        /// offset to the predicted target at step start, the horizontal direction flown, and the direction
+        /// wanted.</summary>
         internal static System.Collections.Generic.List<(float T, float Dx, float Dz, float DirX, float DirZ, float WantX, float WantZ)> OfflineGeom;
 
         /// <summary>
-        /// Offline entry point to the step loop, for the replay lab in tools/lab. Exists only in
-        /// the AUTOTOT_OFFLINE build; the shipped mod has no such member.
+        /// Offline entry to the step loop, for the tools/lab replay. Only in the AUTOTOT_OFFLINE build.
         /// </summary>
         internal static float SolveOffline(in SolveInput i, AmmunitionParameters ap, float dt,
                                            out IntegratedPhases phases)
         {
-            // The step loop calls the game's own thrust and drag helpers through reflection, so the
-            // lookup that binds them has to have run. In game this happens during startup.
+            // The loop calls the game's thrust and drag through reflection, so bind them first. In game
+            // this happens at startup.
             EnsureSimLookup();
             phases = default;
             phases.DiveStartU = -1f;
@@ -269,58 +262,58 @@ namespace AutoTOT
         }
 #endif
 
-        // Upstream corrections, on in the mod. Plain statics so the offline lab can turn each off for an A/B;
-        // nothing in game writes them, so the worker threads only read them.
+        // Corrections that are on in the mod. Plain statics so the offline lab can turn each off for an A/B.
+        // Nothing in game writes them, so worker threads only ever read them.
 
-        /// <summary>A steering look-ahead that reaches a terminal pop-up leg takes that leg's own KappaLoft
-        /// height and climb limit, as Waypoint.CalculateFuturePointRecursive does, instead of its end height.</summary>
+        /// <summary>A look-ahead that reaches a terminal pop-up leg uses that leg's own KappaLoft height and
+        /// climb limit (as Waypoint.CalculateFuturePointRecursive does), not its end height.</summary>
         internal static bool PopUpLookAhead = true;
 
-        /// <summary>A cruise missile's active pop-up leg holds its steering point to TerminalPopUpAngle below
-        /// 0.95 progress: that waypoint does not allow exceeding its angle limits.</summary>
+        /// <summary>On an active pop-up leg, a cruise missile's steering point stays within
+        /// TerminalPopUpAngle below 0.95 progress, because that waypoint may not exceed its angle limits.</summary>
         internal static bool PopUpAngleClamp = true;
 
         /// <summary>TerminalVerticalTurnRate applies for the whole TerminalApproach stage, not only inside a
         /// pop-up leg.</summary>
         internal static bool TerminalTurnWholeStage = true;
 
-        /// <summary>A kinematic loft round steers by the live KappaLoft curve (Waypoint.GetOrComputeLoftParams
-        /// and BallisticHeightAt, started where the round is when its initial phase ends), unclamped,
-        /// instead of the sampled altitude nodes.</summary>
+        /// <summary>A kinematic loft round steers by the live KappaLoft curve, unclamped, not the sampled
+        /// altitude nodes. The curve (Waypoint.GetOrComputeLoftParams, BallisticHeightAt) starts where the
+        /// round is when its initial phase ends.</summary>
         internal static bool LiveKappaLoft = true;
 
-        /// <summary>Unity's Vector3.RotateTowards returns the current direction unchanged when its dot with
-        /// the target direction exceeds 1 - 1e-5 (0.256 degrees), and WeaponBase.setCourseTowardsPosition
-        /// turns a kinematic surface-target round with it, so the nose holds between steps of that size and
-        /// the motor-off stall drag sees no pitch rate on the held ticks. Not in the terminal split, which
-        /// turns angles with MoveTowards, and not for an air target, which the mover rotates by
-        /// Quaternion.AngleAxis.</summary>
+        /// <summary>Unity's Vector3.RotateTowards returns the current direction when its dot with the target
+        /// exceeds 1 - 1e-5 (0.256°). WeaponBase.setCourseTowardsPosition turns a kinematic surface-target
+        /// round with it, so the nose holds until the error passes that, and the motor-off stall drag sees
+        /// zero pitch rate on held ticks. Not in the terminal split (MoveTowards on angles), and not for an
+        /// air target (Quaternion.AngleAxis).</summary>
         internal static bool RotateDeadBand = true;
 
-        /// <summary>A kinematic round's altitude legs all allow exceeding their angle limits, so the game
-        /// holds the leg before the terminal one until the terminal distance and then flies the terminal
-        /// leg's Linear line: the terminal phase starts at TermDist, and each step steers at the 1.5 s point
-        /// on the line from where the round entered it to the terminal height.</summary>
+        /// <summary>Every altitude leg of a kinematic round may exceed its angle limits. So the game holds
+        /// the previous leg to the terminal distance, then flies the terminal leg's Linear line. The terminal
+        /// phase starts at TermDist, and each step steers at the 1.5 s point on the line from the entry point
+        /// to the terminal height.</summary>
         internal static bool KinematicTerminalLine = true;
 
-        /// <summary>The flight time returned is a double sum of the steps taken. The loop's clock <c>t</c> is
-        /// float32, and adding the same step rounds every sum the same way within a power of two (0.05 s
-        /// short by 400 s at 1/60 s). Motion uses the step itself, so only the reported time carried the
-        /// error; comparisons inside the loop keep <c>t</c>.</summary>
+        /// <summary>Return the flight time as a double sum of the steps. The loop clock <c>t</c> is float32,
+        /// and adding the same step rounds every sum the same way within a power of two (0.05 s short by
+        /// 400 s at 1/60 s). Motion uses the step itself, so only the reported time drifts. Comparisons in
+        /// the loop still use <c>t</c>.</summary>
         internal static bool DoubleClock = true;
 
-        /// <summary>The drag brake (CalculateDrag handed the round's own height) holds over the seeker window
-        /// the game has: the missile's CurrentTarget is null from seeker activation, tested on a vector
-        /// flattened to the missile's height, until detection, a 3-D range, both against SeekerActiveRange,
-        /// and only for an ammunition without TargetMemory whose mid-course correction allows launcher
-        /// guidance (SolveInput.SeekerBrakeRangeU, negative when it can never open). A capture without the
-        /// range keeps the older altitude and pitch gate.</summary>
+        /// <summary>The drag brake (CalculateDrag given the round's own height) applies over the game's
+        /// seeker window. CurrentTarget is null from seeker switch-on (flat range, flattened to the missile's
+        /// height) until detection (3-D range), both against SeekerActiveRange. Only for ammunition without
+        /// TargetMemory whose mid-course correction allows launcher guidance
+        /// (SolveInput.SeekerBrakeRangeU; negative when it can never open). A capture without the range uses
+        /// the older altitude and pitch gate.</summary>
         internal static bool SeekerWindowBrake = true;
 
-        /// <summary>A kinematic terminal-linear round whose 1.5 s look-ahead crosses the terminal boundary steers at
-        /// the point that look-ahead reaches on the terminal Linear leg, from the boundary at the height its vertical
-        /// speed projects there (Waypoint.CalculateFuturePointRecursive), so it starts down about 1.5 s before
-        /// TermDist as the recorded rounds do.</summary>
+        /// <summary>When a kinematic terminal-linear round's 1.5 s look-ahead crosses the terminal boundary,
+        /// it steers at the point the look-ahead reaches on the terminal Linear leg. That leg starts at the
+        /// boundary, at the height the round's vertical speed projects there
+        /// (Waypoint.CalculateFuturePointRecursive). So it starts down about 1.5 s before TermDist, as
+        /// recorded rounds do.</summary>
         internal static bool KinematicLineLookAhead = true;
 
         internal static bool RotateHolds(bool nonKin, float targetAltU, bool terminalStage,
@@ -349,11 +342,10 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// A surface target's hull as a box centred on the ship and aligned to its heading, so a flight
-        /// ends where the round enters the hull, which is where the game's collision cast
-        /// (WeaponBase.CheckCollision) ends it, instead of 3 u from the ship's centre. Its size is what
-        /// the shooter's side knows; see TargetHull. Immutable, so one instance can ride in a SolveInput
-        /// to a worker thread.
+        /// A surface target's hull: a box centred on the ship and aligned to its heading. The flight ends
+        /// where the round enters it, as the game's collision cast (WeaponBase.CheckCollision) does, not 3 u
+        /// from the ship's centre. Its size is what the shooter's side knows (see TargetHull). Immutable, so
+        /// one instance can travel in a SolveInput to a worker.
         /// </summary>
         internal sealed class HullBox
         {
@@ -368,10 +360,9 @@ namespace AutoTOT
                 HalfHeightU = heightU * 0.5f;
             }
 
-            /// <summary>Whether the round's last step, from <paramref name="a"/> to <paramref name="b"/>
-            /// (each its position minus the ship's centre at that step), passed through the hull. A swept
-            /// test, because a hypersonic round covers more than the hull's height in one step and a
-            /// point test lets it pass straight through.</summary>
+            /// <summary>Whether the last step, <paramref name="a"/> to <paramref name="b"/> (positions
+            /// relative to the ship's centre), passed through the hull. Swept, because a hypersonic round
+            /// covers more than a hull's height in one step and would skip a point test.</summary>
             internal bool SegmentHits(Vector3 a, Vector3 b)
             {
                 float t0 = 0f, t1 = 1f;
@@ -381,8 +372,8 @@ namespace AutoTOT
             }
 #if AUTOTOT_OFFLINE
 
-            /// <summary>Where along the segment from <paramref name="a"/> to <paramref name="b"/> it enters the
-            /// hull, 0 to 1; 1 when it does not.</summary>
+            /// <summary>Where the segment <paramref name="a"/> to <paramref name="b"/> enters the hull, 0 to 1;
+            /// 1 if it does not.</summary>
             internal float SegmentEntry(Vector3 a, Vector3 b)
             {
                 float t0 = 0f, t1 = 1f;
@@ -406,19 +397,18 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Which of the two cruise-leg altitudes applies at this distance. The game runs
-        /// <c>MaintainSeaSkimming</c> and <c>MaintainFinalFlightAlt</c> as separate stages with
-        /// separate altitudes and switches at <c>FinalFlightPhaseDistToTarget</c>
-        /// (<c>Missile.cs:614-647</c>). Inert when the ammunition declares no final-flight distance,
-        /// or declares the same altitude for both, which is the common case.
+        /// Which cruise altitude applies at this distance. The game runs <c>MaintainSeaSkimming</c> and
+        /// <c>MaintainFinalFlightAlt</c> as separate stages, switching at <c>FinalFlightPhaseDistToTarget</c>
+        /// (<c>Missile.cs:614-647</c>). No effect when there is no final-flight distance, or both altitudes
+        /// are equal (the common case).
         /// </summary>
         internal static float CruiseOrFinalFlightAlt(float flatDist, float finalFlightDist,
                                                      float finalFlightAlt, float cruiseAlt)
             => (finalFlightDist > 0f && flatDist <= finalFlightDist) ? finalFlightAlt : cruiseAlt;
 
-        /// <summary>The fallthrough altitude after explicit terminal/final and loft branches have
-        /// declined the step. Kinematic ammunition whose tuned loft collapsed to the route floor
-        /// follows the target-level path; cruise ammunition retains its configured stage.</summary>
+        /// <summary>Altitude when neither the terminal/final nor the loft branch took the step. A kinematic
+        /// round whose tuned loft collapsed to the route floor flies at target level. A cruise round keeps
+        /// its configured stage.</summary>
         internal static float ResolveUnstagedAltitude(bool nonKin, bool lofting, float targetAlt,
                                                       float flatDist, float finalFlightDist,
                                                       float finalFlightAlt, float cruiseAlt)
@@ -426,8 +416,8 @@ namespace AutoTOT
                 ? targetAlt
                 : CruiseOrFinalFlightAlt(flatDist, finalFlightDist, finalFlightAlt, cruiseAlt);
 
-        /// <summary>Whether an unfinished Kappa waypoint still owns altitude selection ahead of
-        /// its following terminal waypoint.</summary>
+        /// <summary>Whether an unfinished Kappa waypoint still sets the altitude, ahead of the terminal
+        /// waypoint after it.</summary>
         internal static bool TerminalKappaOwnsAltitude(bool terminalLinear, bool nonKin,
                                                        bool loftPath, bool hasAltitudeNodes,
                                                        float kappaEndFlat, float flatDistTotal,
@@ -435,8 +425,8 @@ namespace AutoTOT
             => terminalLinear && !nonKin && loftPath && hasAltitudeNodes && kappaEndFlat > 0f &&
                flatDistRemaining > Mathf.Max(flatDistTotal - kappaEndFlat, 0f);
 
-        /// <summary>Whether launch starts inside the boundary that FastForwardWaypoints uses to
-        /// discard the kinematic Kappa waypoint and expose the following Immediate waypoint.</summary>
+        /// <summary>Whether launch is inside the boundary where FastForwardWaypoints drops the kinematic
+        /// Kappa waypoint, leaving the Immediate waypoint after it in charge.</summary>
         internal static bool ImmediateAltitudeWaypointOwns(bool nonKin, bool lofting,
                                                            float loftEntryDist,
                                                            float flatDistTotal)
@@ -476,18 +466,18 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// The integration loop, as a pure function of <paramref name="i"/>. <paramref name="ap"/> is passed
-        /// because the game's thrust helpers take it, but every field reached through it is written once at
-        /// ini load (LiftFactor and MinVelocity here; _acceleration, _accelerationTime,
-        /// _sustainerBurnAcceleration, _sustainerBurnTime, _maxVelocityInKnots and Kinematics inside
-        /// CalculateThrustOverTime), so concurrent reads are safe.
+        /// The integration loop, a pure function of <paramref name="i"/>. <paramref name="ap"/> is passed
+        /// only because the game's thrust helpers take it. Every field read through it is written once at ini
+        /// load, so concurrent reads are safe: LiftFactor and MinVelocity here; _acceleration,
+        /// _accelerationTime, _sustainerBurnAcceleration, _sustainerBurnTime, _maxVelocityInKnots and
+        /// Kinematics inside CalculateThrustOverTime.
         /// </summary>
         private static float Solve(in SolveInput i, AmmunitionParameters ap,
                                    ref IntegratedPhases phases, float dt = IntegrationStepSim)
         {
             const float KU = GameUnits.KnotsToUnityPerSecond;
-            // Argument arrays for the MethodInfo fallback, which runs only when the delegate fast path failed
-            // to bind; allocated on first use.
+            // Argument arrays for the MethodInfo fallback (only used if the delegates failed to bind).
+            // Allocated on first use.
             object[] thrustArgs = null;
             object[] dragArgs = null;
 
@@ -532,8 +522,8 @@ namespace AutoTOT
             float       seekerLockRange        = i.SeekerLockRangeU;
             float       leadLoftAlt            = i.LeadLoftAltU;
             float       leadFinalAngle         = i.LeadFinalAngleDeg;
-            // The game's _targetInterceptPosition starts at the launch aim point (Missile.cs:63) and
-            // keeps its last value on a tick the lead has no solution.
+            // The game's _targetInterceptPosition starts at the launch aim point (Missile.cs:63). It keeps
+            // its last value on any tick where the lead has no solution.
             Vector3     intercept              = i.TargetPos;
             float       travelledFlat          = 0f;
             bool        terminalEntered        = false;
@@ -556,12 +546,11 @@ namespace AutoTOT
             float       toBearingTurnRate      = i.ToBearingTurnRate;
             float       turnRateBase           = i.TurnRateBase;
             float       turnDerateThresholdKn  = i.TurnDerateThresholdKn;
-            // The mover derates MaxTurnRate for the G-limit and only then spends the separate
-            // hardcoded roll budget, so the addend rides above the derate rather than through it.
+            // The mover derates MaxTurnRate for the G-limit first, then spends the separate hardcoded roll
+            // budget. So the addend sits on top of the derate, not under it.
             float       bankingRollAddend      = turnRate - turnRateBase;
-            // Arrival latch: has the missile reached the current phase's target altitude yet?
-            // Before arrival it is transiting (bang-bang, so the finite-turn-rate nose-over still
-            // overshoots); after, it is holding (proportional, so it cannot limit-cycle).
+            // Arrival latch: has the missile reached this phase's altitude yet? Before: bang-bang, so the
+            // finite-rate nose-over still overshoots. After: proportional, so it cannot oscillate.
             int         altLatchPhase          = -1;
             bool        altLatched             = false;
             Quaternion  att                    = i.Att;
@@ -574,8 +563,8 @@ namespace AutoTOT
             float       t                      = 0f;
             bool        tlGliding              = false;
             float       kappaEndFlat           = i.KappaEndFlat;
-            // Waypoint.KappaLoft's monotonic internal progress. It catches up toward geometric
-            // progress at no more than 2.5x flat motion; see Waypoint.UpdateWaypoint.
+            // Waypoint.KappaLoft's internal progress (never decreases). It catches up to geometric progress
+            // at most 2.5x as fast as flat motion; see Waypoint.UpdateWaypoint.
             float       kappaProgress          = 0f;
             float       velKnots               = i.VelKnots;
             bool        terminalLineStarted    = false;
@@ -585,11 +574,10 @@ namespace AutoTOT
             float       terminalPopUpRouteDist = 0f;
             float       terminalPopUpProgress  = 0f;
             bool        launchRecoveryDone     = false;
-            // The waypoint route. legEff is the active leg with any skip-copied settings applied;
+            // The waypoint route. legEff is the active leg, with any settings copied from a skipped leg.
             // legStartFlat and legStartAlt are the game's _lastWaypointPosition, which follows the missile
             // until the initial phase ends (Missile.cs:2469-2480). Air-launched rounds fly the route too.
-            // `nonKin` and `!isTerminalLoft` are defensive: setup, and the lab's rebuild, only make a route
-            // for such a round.
+            // The `nonKin` and `!isTerminalLoft` checks are defensive; setup only builds routes for those.
             WaypointLeg[] legs                 = WaypointLegSteering && nonKin &&
                                                  !isTerminalLoft ? i.Legs : null;
             int         legIdx                 = 0;
@@ -599,38 +587,37 @@ namespace AutoTOT
             float       legProgress            = 0f;
             bool        legCashedIn            = false;
 
-            // Launched inside the loft/sea-skimming boundary, FastForwardWaypoints removes the leading Kappa
-            // waypoint; the remaining kinematic altitude waypoint is Immediate with
-            // AllowExceedingAngleLimits=true, so it aims straight at its fixed-height look-ahead point
-            // instead of clamping to MaxLoftAngle (effectively a 90-degree climb for a VLS round far below
-            // it). The finite turn rate still owns the nose-over and its overshoot.
+            // Launched inside the loft/sea-skimming boundary: FastForwardWaypoints removes the leading Kappa
+            // waypoint. The next kinematic altitude waypoint is Immediate with AllowExceedingAngleLimits=true,
+            // so it aims straight at its look-ahead point instead of clamping to MaxLoftAngle. For a VLS round
+            // far below that point, that is about a 90° climb. The finite turn rate still shapes the nose-over
+            // and its overshoot.
             bool immediateAltitudeWaypoint = ImmediateAltitudeWaypointOwns(
                 nonKin, lofting, loftEntryDist, flatDistTotal);
             float altitudeClimbCommandDeg = immediateAltitudeWaypoint
                 ? BoostClimbDeg
                 : boostClimbDeg;
 
-            // The receding test below is a closest-approach guard: it ends the flight when the round stops
-            // closing, which is how an overflight terminates. It must not fire before the round has
-            // meaningfully closed. A fixed rail flies its own bearing first (an aircraft hardpoint points
-            // wherever the nose does, a non-training canister can sit 90 degrees off the line of sight), so
-            // the range can grow from the first step, and the target's own motion can shorten it for a step
-            // or two. So the latch needs the range to fall below its start by more than such a wobble,
-            // compared from the first real step (`havePrev`). Overflight clears the margin by kilometres; a
-            // round that can never catch its target runs to maxFlight and another tier answers.
+            // The receding test below ends the flight when the round stops closing (how an overflight ends).
+            // It must not fire before the round has actually closed. A fixed rail flies its own bearing first:
+            // an aircraft hardpoint points where the nose does, and a fixed canister can sit 90° off the line
+            // of sight. So range can grow from the first step, and target motion can shrink it for a step or
+            // two. The latch therefore needs range to fall below its start by more than that wobble, compared
+            // from the first real step (`havePrev`). An overflight clears the margin by kilometres. A round
+            // that never catches its target runs to maxFlight, and another tier answers.
             bool hasClosed = false;
             float prevSlant = float.MaxValue;
             bool havePrev = false;
             float startFlat = -1f;
             float closeMargin = 0f;
-            // Counted rather than derived from t/dt, which is only the step count while the step is
-            // constant. See the offline step schedule below.
+            // Counted, not t/dt: that only equals the step count while the step is constant (see the offline
+            // step schedule).
             int steps = 0;
             // The pop-up leg a look-ahead may reach, as WaypointPointAtTime takes it (height 0: none).
             float popUpLookHeight = PopUpLookAhead && terminalPopUpEnabled && terminalPopUpDist > 0f
                 ? terminalPopUpHeight : 0f;
-            // Where the live KappaLoft waypoint starts, fixed when the initial phase ends, and where the
-            // kinematic terminal line starts, fixed when the round enters it.
+            // Start of the live KappaLoft waypoint (fixed when the initial phase ends) and of the kinematic
+            // terminal line (fixed when the round enters it).
             bool kappaStartSet = false;
             float kappaStartY = 0f, kappaStartFlat = 0f;
             float lineStartY = 0f, lineStartFlat = 0f;
@@ -647,8 +634,7 @@ namespace AutoTOT
             while (t < maxFlight)
             {
 #if AUTOTOT_OFFLINE
-                // Fly the steps this round actually flew. Guarded, since the shipped mod always integrates at
-                // a constant step and must not pay for the test.
+                // Fly the steps this round actually flew. Offline only; the mod always uses a constant step.
                 if (sched != null)
                 {
                     while (schedIdx + 1 < sched.At.Length && t >= sched.At[schedIdx + 1]) schedIdx++;
@@ -670,21 +656,19 @@ namespace AutoTOT
                 if (startFlat < 0f)
                 {
                     startFlat = flatDist;
-                    // Proportional, with an absolute floor: a 20 km shot is gated on the floor and a
-                    // 700 km one on the fraction, so neither a short shot nor a long one can arm the
-                    // latch on noise. The floor is the same distance the arrival test uses.
+                    // A fraction of the start range, with an absolute floor (the arrival distance). A 20 km
+                    // shot uses the floor, a 700 km shot the fraction, so neither arms the latch on noise.
                     closeMargin = Mathf.Max(CloseEnoughDistU, startFlat * RecedeCloseFraction);
                 }
 
-                // Flat range alone is the wrong closest-approach test for a diving round: a terminal waypoint
-                // with AllowExceedingAngleLimits left true and PitchMode Immediate commands a round straight
-                // down, and the game flies it with x and z frozen while a target under way pushes flat range
-                // back up. Requiring slant range to recede too cannot strand the solve: the guard waits only
-                // while the round trades altitude, and once it levels out slant recedes exactly when flat does.
+                // Flat range alone fails for a diving round. A terminal waypoint with
+                // AllowExceedingAngleLimits true and PitchMode Immediate sends a round straight down, x and z
+                // frozen, while a moving target pushes flat range back up. Also requiring slant range to grow
+                // cannot stall the solve: it only waits while the round loses altitude, and once level, slant
+                // and flat grow on the same step.
                 float slantDy = pos.y - predTgt.y;
                 float slantDist = Mathf.Sqrt(flatDist * flatDist + slantDy * slantDy);
-                // Arrival: the step that passes through the target's hull, or 3 u from the centre of a
-                // target without one.
+                // Arrival: the step that passes through the hull, or within 3 u of a target without one.
                 Vector3 rel = pos - predTgt;
                 bool closeEnough = hull != null
                     ? hull.SegmentHits(havePrevRel ? prevRel : rel, rel)
@@ -724,14 +708,14 @@ namespace AutoTOT
                 prevSlant = slantDist;
                 havePrev = true;
 
-                // The distance the game's switches read: flat range to its intercept point, the known
-                // target led by the velocity the target reports (Missile.cs:374-376, :2427-2468). The
-                // arrival test above, steering, the ToBearing cone and drag keep the predicted ship.
+                // The distance the game's switches use: flat range to its intercept point, which is the known
+                // target led by the target's reported velocity (Missile.cs:374-376, :2427-2468). Arrival,
+                // steering, the ToBearing cone and drag still use the predicted ship.
                 float switchFlat = flatDist;
                 if (switchTarget != SwitchTarget.ShipCentre)
                 {
-                    // A dead-reckoning round's seeker is switched on by the terminal branch and locks
-                    // on its first echo; from then on the round knows where the ship really is.
+                    // A dead-reckoning round's seeker comes on in the terminal branch and locks on its first
+                    // echo. From then on the round knows where the ship actually is.
                     if (switchTarget == SwitchTarget.DeadReckoned && !seekerLocked && terminalEntered &&
                         seekerLockRange > 0f && slantDist <= seekerLockRange)
                         seekerLocked = true;
@@ -751,35 +735,32 @@ namespace AutoTOT
                     else intercept = known;
                     float leadDx = intercept.x - pos.x, leadDz = intercept.z - pos.z;
                     switchFlat = Mathf.Sqrt(leadDx * leadDx + leadDz * leadDz);
-                    // TerminalApproach is a state the game never leaves (MaintainHeight.takeAction
-                    // changes state into it), not a distance. The lock above can move the known
-                    // position back past the threshold, 2.3 u on a ship that realises less than its
-                    // reported speed, and a distance test alone would read that as leaving the
-                    // terminal phase and fly the gap at cruise speed.
+                    // TerminalApproach is a state the game never leaves, not a distance. The seeker lock can
+                    // move the known position back past the threshold (2.3 u on a ship slower than it
+                    // reports). A distance test alone would then leave the terminal phase and fly the gap at
+                    // cruise speed.
                     if (termDist > 0f && switchFlat <= termDist) terminalLatched = true;
                 }
 
                 Vector3 horizDir = flatDist > 1e-4f
                     ? new Vector3(dx / flatDist, 0f, dz / flatDist) : Vector3.forward;
                 Vector3 horizDirTarget = horizDir;   // where the round wants to point
-                // Pitch, yaw and roll share one rotation budget, so independent axes would spend it twice: 90 deg of
-                // pitch with 90 deg of heading error is 120 deg of quaternion travel, and an on-bearing shot reduces
-                // to MoveTowards. The attitude persists across steps, or the budget spent on roll would be refunded
-                // every step. Not gated on `nonKin`: Legacy takes one Quaternion.RotateTowards over the whole rotation
-                // (setCourseTowardsPositionLegacy); Full takes one Vector3.RotateTowards covering yaw and pitch for a
-                // surface target with the default TerminalVerticalTurnRate (the else of the |terminalRate - rate| > 1
-                // split) or one 3-D cone for an air target, levelling roll separately. Only the legacy path folds
-                // roll into the same quaternion (the banking addend in setup).
+                // Pitch, yaw and roll share one rotation budget; independent axes would spend it twice. 90° of
+                // pitch plus 90° of heading error is 120° of quaternion travel. On bearing, this reduces to
+                // MoveTowards. The attitude carries across steps, or roll's share would be refunded each step.
+                // Not gated on `nonKin`, since both movers spend one budget:
+                //   Legacy: one Quaternion.RotateTowards for the whole rotation (setCourseTowardsPositionLegacy).
+                //   Full: one Vector3.RotateTowards for yaw and pitch against a surface target (unless the
+                //   terminal split applies), or one 3-D cone against an air target; roll is levelled apart.
+                // Only the legacy path folds roll into the same budget (the banking addend in setup).
                 bool coupledTurn = launchHeading.sqrMagnitude > 0.5f && t >= initialPhaseDur;
 
-                // ToBearing, hoisted above the heading slew because the launch turn rate below has
-                // to reach the slew, the coupled turn and the pitch step alike. The mover picks the
-                // rate once per setCourseTowardsPosition call and spends it on whichever axes that
-                // call touches, so the model must not pick a different rate per axis.
+                // ToBearing is resolved before the heading slew, because its launch turn rate applies to the
+                // slew, the coupled turn and the pitch step alike. The mover picks one rate per
+                // setCourseTowardsPosition call for all axes, so the model must too.
                 //
-                // The 3-D cone the game tests is reduced to elevation here (Missile.cs:343). The
-                // horizontal component is already aligned on every shot fired near its own bearing,
-                // and the coupled turn carries it where it is not.
+                // The game's 3-D cone (Missile.cs:343) is reduced to elevation here. A shot near its own
+                // bearing is already aligned horizontally, and the coupled turn handles the rest.
                 float elevToTgtDeg = Mathf.Atan2(predTgt.y - pos.y,
                                                  Mathf.Max(flatDist, 1e-4f)) * Mathf.Rad2Deg;
                 bool inToBearing = launchPitch >= 0f
@@ -787,32 +768,28 @@ namespace AutoTOT
                                 && t < initialPhaseDur + ToBearingMaxSeconds
                                 && Mathf.Abs(prevPitch - elevToTgtDeg) >= ToBearingConeDeg;
 
-                // The rate this step is budgeted at. Two corrections ride on the base rate, in the
-                // mover's own order: the G-limit derate first, then the ToBearing override, which
-                // the mover applies as a floor AFTER derating (setCourseTowardsPosition reads
-                // LaunchTurnRate only if it exceeds the already-derated rate). toBearingTurnRate
-                // is the raw ini value, 0 when unset, so the compare below is the mover's own and
-                // an unset key can never re-floor a derated step back up to MaxTurnRate.
+                // This step's turn rate. Two corrections, in the mover's order: G-limit derate first, then the
+                // ToBearing override as a floor AFTER the derate (setCourseTowardsPosition only uses
+                // LaunchTurnRate if it beats the derated rate). toBearingTurnRate is the raw ini value, 0 when
+                // unset, so an unset key never lifts a derated step back to MaxTurnRate.
                 float stepTurnRate = turnRateBase;
                 if (turnDerateThresholdKn > 0f && velKnots > turnDerateThresholdKn)
                     stepTurnRate *= turnDerateThresholdKn / velKnots;
                 bool toBearingOverride = inToBearing && toBearingTurnRate > stepTurnRate;
                 if (toBearingOverride)
                     stepTurnRate = toBearingTurnRate;
-                // The roll addend reaches pitch only where the mover spends one combined rotation. With the
-                // override in force the rate differs from MaxTurnRate, so the legacy mover takes its
-                // three-rotation branch and pitch turns at the override rate (plan_yj-18a pitches over at its
-                // LaunchTurnRate, 50 deg/s).
+                // The roll addend only reaches pitch when the mover does one combined rotation. Under the
+                // override the rate differs from MaxTurnRate, so the legacy mover splits into three rotations
+                // and pitch turns at the override rate (plan_yj-18a pitches over at exactly 50°/s).
                 if (!(ToBearingOverrideOwnsPitch && toBearingOverride))
                     stepTurnRate += bankingRollAddend;
 
-                // Fixed-rail launch heading: fly the rail's bearing for the initial flight
-                // phase, then turn toward the target at MaxTurnRate. The horizontal mirror of
-                // the launchPitch hold further down.
+                // Fixed-rail launch heading: fly the rail's bearing for the initial phase, then turn toward the
+                // target. The horizontal twin of the launchPitch hold below.
                 if (launchHeading.sqrMagnitude > 0.5f)
                 {
-                    // Heading slews on its own only on the independent path. The coupled path
-                    // turns heading and pitch together further down, out of one budget.
+                    // Heading slews on its own only on the independent path. The coupled path turns heading
+                    // and pitch together below, from one budget.
                     if (t >= initialPhaseDur && !coupledTurn)
                         launchHeading = Vector3.RotateTowards(
                             launchHeading, horizDir, stepTurnRate * Mathf.Deg2Rad * dt, 0f).normalized;
@@ -827,16 +804,15 @@ namespace AutoTOT
                     float xNow = GameMath.FlatDistance(launchPos, pos);
                     bool loftPath = lofting &&
                         (loftEntryDist <= 0f || flatDistTotal > loftEntryDist);
-                    // The live terminal waypoint cannot become active before the Kappa waypoint
-                    // has completed. A low terminal endpoint must not feed descentGeomDist and
-                    // truncate the valid Kappa curve early.
+                    // The terminal waypoint cannot start before the Kappa waypoint completes. A low terminal
+                    // endpoint must not feed descentGeomDist and cut the Kappa curve short.
                     bool terminalKappaActive = TerminalKappaOwnsAltitude(
                         terminalLinear, nonKin, loftPath, altNodes != null, kappaEndFlat,
                         flatDistTotal, switchFlat);
                     float descentGeomDist = (pos.y - termAlt)
                                           / Mathf.Tan(Mathf.Max(descentOnsetDeg, MinDescentOnsetDeg) * Mathf.Deg2Rad);
-                    // A kinematic round's legs allow exceeding their angle limits, so it holds its height
-                    // to the terminal distance instead of starting down at a geometric onset.
+                    // A kinematic round's legs may exceed their angle limits, so it holds height to the
+                    // terminal distance instead of starting down at a geometric onset.
                     float diveStart = KinematicTerminalLine && terminalLinear
                         ? termDist : Mathf.Max(termDist, descentGeomDist);
                     if (!terminalKappaActive && diveStart > 0f &&
@@ -847,28 +823,24 @@ namespace AutoTOT
                         phase = 1;
                         stageAlt = CruiseOrFinalFlightAlt(switchFlat, finalFlightDist,
                                                           finalFlightAlt, cruiseAlt);
-                        // The altitude schedule ends here, the speed may not. An ammunition that
-                        // requires a target to proceed stays in MaintainLoftAlt, and so at loft
-                        // speed, until its seeker activates, which is further in than this
-                        // boundary. It still descends on cue, which is why only stageTgt is held.
+                        // Altitude follows the schedule here; speed may not. A RequiresTargetToProceed round
+                        // stays in MaintainLoftAlt, at loft speed, until its seeker activates, which is further
+                        // in. It still descends on cue, so only stageTgt is held.
                         stageTgt = (loftSpeedHoldDist > 0f && switchFlat > loftSpeedHoldDist)
                                  ? loftVelKn : maxVelKn;
                     }
-                    // A round enters the loft only if launched outside the sea-skimming boundary. Coming out
-                    // of ToBearing the stage is not MaintainLoftAlt, so the `_loftToSkim || stage !=
-                    // MaintainLoftAlt` clause at Missile.cs:641 is true for every ammunition and the
-                    // sea-skimming branch wins; `num` is then 2 and the loft branch (`num <= 1`) is
-                    // unreachable for the rest of the flight. `lofting` alone is a property of the ammunition
-                    // and says the round can loft, not that it will. Tested on the launch range, since entry
-                    // is decided once, at ToBearing.
+                    // A round lofts only if launched outside the sea-skimming boundary. Leaving ToBearing, the
+                    // stage is not MaintainLoftAlt, so `_loftToSkim || stage != MaintainLoftAlt`
+                    // (Missile.cs:641) is true for every ammunition and the sea-skimming branch wins. `num` is
+                    // then 2, and the loft branch (`num <= 1`) can never run again. `lofting` only says the
+                    // round can loft. Entry is decided once, at ToBearing, so it is tested on launch range.
                     else if (loftPath)
                     {
                         stageTgt = loftVelKn;
-                        // The live kinematic path flies a KappaLoft waypoint whose ceiling TuneWaypoints
-                        // already replaced; setup stores the game's sampled Kappa curve in altNodes.
-                        // LoftProfileAltU remains for older captures and where no sample exists (a leg too
-                        // short to sample, or a failed bind or sample, which setup warns about). Cruise
-                        // missiles hold the configured ceiling.
+                        // The kinematic path flies a KappaLoft waypoint whose ceiling TuneWaypoints already
+                        // replaced; setup stores the game's sampled curve in altNodes. LoftProfileAltU is for
+                        // older captures and missing samples (leg too short, or a failed bind or sample, which
+                        // setup warns about). Cruise missiles hold the configured ceiling.
                         stageAlt = (!nonKin && altNodes != null)
                             ? InterpNodeAlt(altNodes, xNow)
                             : (!nonKin && loftClimbTan > 0f)
@@ -881,10 +853,9 @@ namespace AutoTOT
                     else
                     {
                         phase = 1;
-                        // A kinematic Kappa waypoint whose tuned loft height is at the launch floor stays on
-                        // the target-level path. The ammunition's defaulted cruise ceiling must not be reused
-                        // here: it can alias MaxLoftAlt. Explicit final and sea-skimming stages were handled
-                        // above and keep their altitude.
+                        // A kinematic Kappa waypoint tuned down to the launch floor stays at target level. Do
+                        // not reuse the defaulted cruise ceiling here: it can equal MaxLoftAlt. Explicit final
+                        // and sea-skimming stages were handled above.
                         stageAlt = ResolveUnstagedAltitude(
                             nonKin, lofting, targetAlt0, switchFlat, finalFlightDist,
                             finalFlightAlt, cruiseAlt);
@@ -895,17 +866,15 @@ namespace AutoTOT
                     float targetPitch = 0f;
                     float diveDeg = isHighBallisticLofter ? descentOnsetDeg : descentDeg;
 
-                    // The game's ToBearing test: the angle between the missile's attitude and the line to its
-                    // aim point, against a 5 deg cone with a 10.0 s cap; inToBearing is resolved at the top
-                    // of the step, since its turn rate reaches the heading slew too. Launch and ToBearing
-                    // both command _maxVelocityInKnots (Missile.cs:3142).
+                    // Launch and ToBearing both command _maxVelocityInKnots (Missile.cs:3142). inToBearing (the
+                    // 5° cone, 10.0 s cap) was resolved at the top of the step.
                     if (t < initialPhaseDur || inToBearing)
                         stageTgt = maxVelKn;
 
-                    // Bang-bang altitude control while transiting, proportional once holding, latched on first
-                    // arrival. The real round holds full climb and then noses over at _maxTurnRateDegrees, so the
-                    // overshoot is the turn rate, not a defect. Arrival is the altitude error changing sign: a band
-                    // test cannot work, since cruise moves 3-5.5 u per 0.1 s step against a 1 u AltToleranceU.
+                    // Bang-bang while climbing or diving to altitude, proportional once there (latched on first
+                    // arrival). The real round holds full climb, then noses over at _maxTurnRateDegrees, so the
+                    // overshoot is correct. Arrival is a sign change in the altitude error. A band test fails:
+                    // cruise moves 3 to 5.5 u per 0.1 s step against a 1 u AltToleranceU.
                     bool holdingAlt = false;
                     if (phase != altLatchPhase)
                     { altLatchPhase = phase; altLatched = false; prevAltErr = float.NaN; }
@@ -917,9 +886,8 @@ namespace AutoTOT
 
                     if (holdingAlt)
                     {
-                        // Pitch that actually reaches stageAlt over a lookahead, clamped to the
-                        // ammo's own climb/dive limits. Same lookahead the TerminalLoft node
-                        // glide below uses.
+                        // Pitch that reaches stageAlt over one look-ahead, clamped to the ammo's climb and dive
+                        // limits. Same look-ahead as the TerminalLoft glide below.
                         float holdLook = Mathf.Max(velKnots * KU * LookaheadSim, MinLookaheadU);
                         targetPitch = Mathf.Clamp(Mathf.Atan2(altErr, holdLook) * Mathf.Rad2Deg,
                                                   -diveDeg, altitudeClimbCommandDeg);
@@ -927,9 +895,9 @@ namespace AutoTOT
                     else if (altErr > AltToleranceU) targetPitch = altitudeClimbCommandDeg;
                     else if (altErr < -AltToleranceU) targetPitch = -diveDeg;
 
-                    // Missile.SetMissileCourse's pre-apex guard, approximated with unstretched look-ahead
-                    // points, for rounds without a waypoint route (an air target, or a capture older than
-                    // rich-flight-v3); the route block below runs the exact guard on the real points.
+                    // Missile.SetMissileCourse's pre-apex guard, approximated with unstretched look-ahead points.
+                    // For rounds without a route (air target, or a capture older than rich-flight-v3). The route
+                    // block below runs the exact guard.
                     bool nonKappaImmediate = phase == 0 && nonKin;
                     if (legs == null && nonKappaImmediate && !holdingAlt && t >= initialPhaseDur)
                     {
@@ -949,9 +917,8 @@ namespace AutoTOT
                             Mathf.Sin(prevPitch * Mathf.Deg2Rad);
                         float timeToFutureAlt = (futureAlt - pos.y) / verticalSpeed;
                         float pitchDifference = Mathf.Abs(pathPitch - prevPitch);
-                        // Missile.cs:2561-2575. The guard's budget is the raw ini rate, not the
-                        // mover's: no G-derate and no banking roll addend, which would lift
-                        // SS-N-19's 8 deg/s to 68. It is then scaled by pitch's share of the
+                        // Missile.cs:2561-2575. The guard uses the raw ini rate: no G-derate and no banking
+                        // addend (which would lift SS-N-19's 8°/s to 68). It is scaled by pitch's share of the
                         // combined heading and pitch error.
                         float guardRate = inToBearing && toBearingTurnRate > 0f
                             ? toBearingTurnRate : turnRateBase;
@@ -970,33 +937,30 @@ namespace AutoTOT
                             targetPitch = 0f;
                     }
 
-                    // Fly the waypoint route: steer at the active leg's 1.5 s look-ahead point, or
-                    // level off when Missile.SetMissileCourse's pre-apex guard (Missile.cs:2559-2581)
-                    // says the round cannot shed its pitch before the 8 s point. Every term below is
-                    // the game's; see FlightTime.Waypoints.cs for the point itself.
+                    // Fly the waypoint route: steer at the active leg's 1.5 s look-ahead point. Level off when
+                    // the pre-apex guard (Missile.cs:2559-2581) says the round cannot shed its pitch before the
+                    // 8 s point. Every term is the game's; the point itself is in FlightTime.Waypoints.cs.
                     if (legs != null)
                     {
                         float legFlatSpeed = velKnots * KU * Mathf.Abs(Mathf.Cos(prevPitch * Mathf.Deg2Rad));
-                        // Legs complete against the same intercept point as the stages
-                        // (Missile.cs:2475), and the look-ahead is measured along the line to it.
+                        // Legs complete against the same intercept point as the stages (Missile.cs:2475). The
+                        // look-ahead is measured along the line to it.
                         float legFlat = switchFlat;
                         if (t < initialPhaseDur || legStartFlat < 0f)
                         {
-                            // Until guidance starts the game resets _lastWaypointPosition to the
-                            // missile every tick, so the first leg is measured from here.
+                            // Until guidance starts, the game resets _lastWaypointPosition to the missile every
+                            // tick, so the first leg is measured from here.
                             legStartFlat = legFlat;
                             legStartAlt = pos.y;
                         }
                         else
                         {
-                            // A group leader cashes its group in on entering TerminalApproach and rebuilds
-                            // its route (Missile.cs:858-862, MissileGroup.cs:199-201): CreateWaypoints builds
-                            // every leg from the launch point and ends with FastForwardWaypoints
-                            // (Missile.cs:2769-2835), dropping each leg the round is already inside. So only
-                            // the final leg survives, started from the round's position, unless another leg's
-                            // boundary lies inside the entry distance (no groupable ammunition declares a
-                            // terminal pop-up). The entry distance is TermDist, the seeker search past the
-                            // terminal boundary.
+                            // A group leader hands off its group on entering TerminalApproach and rebuilds its
+                            // route (Missile.cs:858-862, MissileGroup.cs:199-201). CreateWaypoints builds every
+                            // leg from launch, then FastForwardWaypoints (Missile.cs:2769-2835) drops each leg
+                            // the round is already inside. Only the final leg survives, started from here. (No
+                            // groupable ammunition declares a pop-up leg that could survive too.) The entry
+                            // distance is TermDist, which already includes the seeker search.
                             if (i.GroupLeader && !legCashedIn && legFlat <= termDist &&
                                 legIdx < legs.Length - 1)
                             {
@@ -1018,8 +982,8 @@ namespace AutoTOT
                                 legStartAlt = pos.y;
                                 legProgress = 0f;
                             }
-                            // Waypoint.UpdateWaypoint's progress: geometric, caught up by at most
-                            // 2.5x this tick's flat motion (Waypoint.cs:372-385).
+                            // Waypoint.UpdateWaypoint's progress: geometric, catching up by at most 2.5x this
+                            // tick's flat motion (Waypoint.cs:372-385).
                             float travelled = Mathf.Max(legStartFlat - legFlat, 0f);
                             float legTotal = Mathf.Max(travelled +
                                 Mathf.Max(legFlat - legEff.EndDist, 0f), WaypointDistanceEpsilonU);
@@ -1040,9 +1004,8 @@ namespace AutoTOT
                                     targetAlt0, popUpLookHeight, terminalPopUpAngle);
                                 float desiredAlt = desired.y;
 
-                                // The guard, term for term. rate is the raw ini value, or the
-                                // ToBearing override in that state, scaled by pitch's share of
-                                // the combined heading and pitch error.
+                                // The guard, term for term. Rate: the raw ini value (or the ToBearing override),
+                                // scaled by pitch's share of the combined heading and pitch error.
                                 float pathPitch = Mathf.Atan2(future.y - desired.y,
                                     Mathf.Max(desired.x - future.x, 0f)) * Mathf.Rad2Deg;
                                 float pitchDifference = Mathf.Abs(pathPitch - prevPitch);
@@ -1087,9 +1050,8 @@ namespace AutoTOT
                                 Mathf.Max(ylRemaining + ylRun, WaypointDistanceEpsilonU)) * Mathf.Rad2Deg;
                         }
                     }
-                    // Kinematic terminal waypoints use Linear pitch and allow exceeding their
-                    // configured altitude-angle constraints. Latch the line when the waypoint
-                    // becomes active, exactly as the game fixes lastWaypoint at the transition.
+                    // Kinematic terminal waypoints use Linear pitch and may exceed their angle limits. Latch
+                    // the line when the waypoint becomes active, as the game fixes lastWaypoint then.
                     if (terminalLinear && phase == 2)
                     {
                         if (!terminalLineStarted)
@@ -1102,8 +1064,8 @@ namespace AutoTOT
                         }
                         if (KinematicTerminalLine)
                         {
-                            // Waypoint.CalculatePointAtTime on a Linear leg: the point 1.5 s ahead, at
-                            // the height the line from the leg's start to its end has there.
+                            // Waypoint.CalculatePointAtTime on a Linear leg: the point 1.5 s ahead, at the
+                            // line's height there.
                             float lineLook = Mathf.Clamp(velKnots * KU * Mathf.Abs(Mathf.Cos(prevPitch * Mathf.Deg2Rad)) *
                                                          WaypointSteeringLookaheadSim,
                                                          WaypointDistanceEpsilonU, Mathf.Max(flatDist, WaypointDistanceEpsilonU));
@@ -1115,20 +1077,19 @@ namespace AutoTOT
                             targetPitch = terminalLinePitch;
                     }
 
-                    // Reproduce Waypoint.UpdateWaypoint/GetKappaLoftAltitude. A non-terminal
-                    // round leaves this controller when its Kappa waypoint ends; TerminalLoft and
-                    // a Kappa leg spanning the whole shot keep it through the terminal state.
+                    // Waypoint.UpdateWaypoint/GetKappaLoftAltitude. A non-terminal round leaves this controller
+                    // when its Kappa waypoint ends. TerminalLoft, and a Kappa leg spanning the whole shot, keep
+                    // it through the terminal state.
                     bool kappaStillActive = phase == 0 || isTerminalLoft ||
                         kappaEndFlat >= flatDistTotal - WaypointDistanceEpsilonU;
                     if (!nonKin && lofting && altNodes != null && kappaStillActive)
                     {
                         float flatSpeed = Mathf.Max(velKnots * KU *
                             Mathf.Abs(Mathf.Cos(prevPitch * Mathf.Deg2Rad)), 0f);
-                        // GeoPosition.GetDistance ignores height by default. For the Kappa
-                        // waypoint's OnLineToTarget endpoint, UpdateWaypoint normalizes by flat
-                        // launch-to-current plus flat current-to-target, even when the waypoint
-                        // itself ends at an earlier distance-to-target boundary. Such a waypoint
-                        // therefore completes while still partway through its normalized curve.
+                        // GeoPosition.GetDistance ignores height by default. For the Kappa waypoint's
+                        // OnLineToTarget endpoint, UpdateWaypoint normalizes by flat launch-to-here plus flat
+                        // here-to-target, even when the waypoint ends at an earlier boundary. So such a
+                        // waypoint completes part way through its normalized curve.
                         float progressTotal = Mathf.Max(xNow + flatDist, WaypointDistanceEpsilonU);
                         float geometric = Mathf.Clamp01(xNow / progressTotal);
                         float progressStep = WaypointProgressCatchupMultiplier * flatSpeed * dt /
@@ -1138,9 +1099,9 @@ namespace AutoTOT
 
                         if (LiveKappaLoft)
                         {
-                            // The waypoint's start point is where the missile is when its initial phase ends
-                            // (_lastWaypointPosition follows it until then); its end point lies on the line to
-                            // the target, the leg's distance short of it, at the target's height.
+                            // Start: where the missile is when its initial phase ends (_lastWaypointPosition
+                            // follows it until then). End: on the line to the target, the leg's distance short
+                            // of it, at target height.
                             if (!kappaStartSet && t >= initialPhaseDur)
                             {
                                 kappaStartSet = true;
@@ -1187,9 +1148,8 @@ namespace AutoTOT
                         }
                         else
                         {
-                            // The sampled-node command, reachable only with the live curve off
-                            // (lab AUTOTOT_NO_LIVE_KAPPA=1). In game LiveKappaLoft is always on, so
-                            // computing it here would only be thrown away by the branch above.
+                            // The sampled-node command. Only reached with the live curve off
+                            // (lab AUTOTOT_NO_LIVE_KAPPA=1); in game LiveKappaLoft is always on.
                             float routeDist = Mathf.Max(kappaEndFlat > 0f ? kappaEndFlat
                                 : xNow + flatDist, WaypointDistanceEpsilonU);
                             float look = Mathf.Clamp(flatSpeed * WaypointSteeringLookaheadSim,
@@ -1282,8 +1242,8 @@ namespace AutoTOT
                             terminalPopUpAngle, terminalPopUpRouteDist);
                         float floorAlt = pos.y + look *
                             (correctionAlt - pos.y) / correctionRun;
-                        // A cruise missile's pop-up waypoint does not allow exceeding its angle limits, so
-                        // the steering point is held to TerminalPopUpAngle until 0.95 progress.
+                        // A cruise missile's pop-up waypoint may not exceed its angle limits, so the steering
+                        // point stays within TerminalPopUpAngle until 0.95 progress.
                         float popUpLimit = PopUpAngleClamp && nonKin &&
                                            terminalPopUpProgress < WaypointClampProgressLimit
                             ? Mathf.Clamp(terminalPopUpAngle, 0.01f, 89f) : 89f;
@@ -1294,19 +1254,17 @@ namespace AutoTOT
 
                     if (launchPitch >= 0f && t < initialPhaseDur)
                     {
-                        // Missile.Launch rotates a nose-high round down at a fixed 6 deg/s when this
-                        // ammunition flag is set: a controller law, not an empirical offset (a 3 s launch
-                        // leaves RGM-109B at 72 degrees).
+                        // With this ammo flag set, Missile.Launch rotates a nose-high round down at a fixed
+                        // 6°/s. A controller law, not a fitted offset (a 3 s launch leaves RGM-109B at 72°).
                         targetPitch = slightBallisticLaunch
                             ? Mathf.Max(10f, launchPitch - 6f * (t + dt))
                             : launchPitch;
                     }
 
-                    // Both movers take the pitch rate from TerminalVerticalTurnRate for the whole
-                    // TerminalApproach stage, not only inside a pop-up leg. MaintainHeight.takeAction
-                    // refuses TerminalApproach until the flight is older than the terminal delay. The
-                    // legacy mover tests the terminal rate against the raw MaxTurnRate, the kinematic mover
-                    // against the derated rate.
+                    // Both movers use TerminalVerticalTurnRate for pitch for the whole TerminalApproach stage,
+                    // not just inside a pop-up leg. MaintainHeight.takeAction refuses TerminalApproach until
+                    // the flight is older than the terminal delay. The legacy mover compares the terminal rate
+                    // with the raw MaxTurnRate, the kinematic mover with the derated rate.
                     bool terminalStage = termDist > 0f && t >= terminalDelaySec &&
                                          (switchFlat <= termDist || terminalLatched);
                     bool splitTerminalTurn = TerminalTurnWholeStage
@@ -1314,11 +1272,11 @@ namespace AutoTOT
                           Mathf.Abs(terminalVerticalRate - (nonKin ? turnRateBase : stepTurnRate)) > 1f
                         : terminalPopUpActiveThisStep && terminalVerticalRate > 0f &&
                           Mathf.Abs(terminalVerticalRate - stepTurnRate) > 1f;
-                    // The ballistic launch rotation acts directly on pitch. When ordinary guidance resumes,
-                    // SetMissileCourse restores that pitch at MaxTurnRate, and the separate banking/roll
-                    // budget must not snap the nose back to the climb command. The game reads the flag only
-                    // in Launch and GoToSurface (Missile.cs:163, :246), so this ends the first time the nose
-                    // reaches its command; left open, it would re-arm on every later pull-up.
+                    // The ballistic launch rotation acts on pitch directly. When normal guidance resumes,
+                    // SetMissileCourse restores pitch at MaxTurnRate; the banking budget must not snap the nose
+                    // back to the climb command. The game reads the flag only in Launch and GoToSurface
+                    // (Missile.cs:163, :246), so this ends the first time the nose reaches its command.
+                    // Otherwise it would re-arm on every later pull-up.
                     bool splitLaunchRecovery = slightBallisticLaunch && !launchRecoveryDone &&
                         t >= initialPhaseDur && targetPitch > prevPitch + 0.01f &&
                         turnRateBase > 0f;
@@ -1326,9 +1284,8 @@ namespace AutoTOT
                         launchRecoveryDone = true;
                     if (coupledTurn && !splitTerminalTurn && !splitLaunchRecovery)
                     {
-                        // One RotateTowards for pitch and yaw together, as the live mover does.
-                        // Unity's euler x is nose-DOWN positive, so climb-positive pitch is
-                        // negated going in and read back off the forward vector coming out.
+                        // One RotateTowards for pitch and yaw together, like the live mover. Unity's euler x is
+                        // nose-DOWN positive, so pitch is negated going in and read off the forward vector.
                         Quaternion tgt = GameMath.QEuler(-targetPitch, YawOf(horizDirTarget), 0f);
                         if (!RotateHolds(nonKin, targetPos.y, terminalStage, terminalVerticalRate,
                                          stepTurnRate, att * Vector3.forward, tgt * Vector3.forward))
@@ -1362,17 +1319,16 @@ namespace AutoTOT
                                 fromYaw, toYaw, stepTurnRate * dt) * Vector3.forward).normalized;
                             horizDir = launchHeading;
                         }
-                        // Not on the coupled path this step (initial phase, kinematic ammo, or
-                        // no launch heading): keep the carried attitude in step with where the
-                        // round actually points, roll zero.
+                        // Not coupled this step (initial phase, kinematic ammo, or no launch heading): keep the
+                        // carried attitude matching where the round points, with zero roll.
                         att = GameMath.QEuler(-pitchDeg, YawOf(horizDir), 0f);
                     }
                 }
                 float pitchRate = (pitchDeg - prevPitch) / dt;
 
                 float thrust;
-                // Only the motor clock differs between the builds: the offline replay reads it through
-                // OfflineThrustClock, the shipped mod reads the step clock. So the call is written once.
+                // Only the motor clock differs between builds (offline: OfflineThrustClock; mod: the step
+                // clock), so the call is written once.
 #if AUTOTOT_OFFLINE
                 float thrustClock = OfflineThrustClock(t);
 #else
@@ -1404,16 +1360,15 @@ namespace AutoTOT
                 else
                 {
                     velKnots += thrust;
-                    // The brake holds over the seeker window (SeekerWindowBrake): flat range inside the
-                    // seeker range, slant range still outside it.
+                    // Brake over the seeker window (SeekerWindowBrake): flat range inside seeker range, slant
+                    // range still outside.
                     bool inVacuumDive = SeekerWindowBrake && seekerBrakeRangeU != 0f
                         ? seekerBrakeRangeU > 0f && flatDist < seekerBrakeRangeU && slantDist > seekerBrakeRangeU
                         : phase == 2 && pos.y > ZeroDensityAltU && pitchDeg < VacuumDivePitchThreshold;
                     float dragTargetAlt = inVacuumDive ? pos.y : predTgt.y;
 #if AUTOTOT_OFFLINE
-                    // M4: the step in which the motor burns out, found with the game's own thrust function,
-                    // which returns exactly 0 once both burns are over (a partial-kinematics sustain phase
-                    // returns a negative value).
+                    // M4: the burnout step. The game's thrust function returns exactly 0 once both burns are
+                    // over (a partial-kinematics sustain phase returns a negative value).
                     bool offlineBurnoutStep = OfflineBurnoutSubsteps && motorBurning && _thrustFn != null &&
                                               OfflineGameStep > 0f &&
                                               _thrustFn(ap, isAir, OfflineThrustClock(t + dt), OfflineGameStep) == 0f;
@@ -1436,9 +1391,8 @@ namespace AutoTOT
                     }
                     else
 #endif
-                    // Written once. The substep branch above is offline-only; the drag call itself is
-                    // the same in both builds, so it sits after the #endif. The shipped build's
-                    // preprocessor drops the block above and is left with exactly this if/else.
+                    // The substep branch above is offline-only. The drag call is the same in both builds, so it
+                    // sits after the #endif; the shipped build compiles just this if/else.
                     if (_dragFn != null)
                         dragThisStep = _dragFn(pos.y, velKnots * KU, dt, -pitchDeg, dragFactor,
                                                motorBurning, dragTargetAlt, ap.LiftFactor,
@@ -1453,9 +1407,9 @@ namespace AutoTOT
                         dragThisStep = (float)_dragMethod.Invoke(null, dragArgs);
                     }
                     velKnots -= dragThisStep;
-                    // No stage-speed clamp here: kinematic ammo is thrust minus drag, uncapped.
-                    // The live mover adds thrust unconditionally for Kinematics != None
-                    // (Missile.cs:3151); the stage target is consumed only by the other branch.
+                    // No stage-speed clamp: kinematic speed is thrust minus drag, uncapped. The live mover
+                    // always adds thrust for Kinematics != None (Missile.cs:3151); only the other branch uses
+                    // the stage target.
                 }
 
                 if (velKnots < MinSpeedKn) { ModelStats.LoopDone(steps); return -1f; }
@@ -1486,9 +1440,8 @@ namespace AutoTOT
                 else
                 {
                     phases.DescentTime += dt;
-                    // First step in the dive: stamp where the model committed to descend, so the
-                    // `stage-model` line can be read straight against the real TerminalApproach
-                    // distance from `stage-obs`.
+                    // First dive step: record where the model started down, to compare in `stage-model`
+                    // with the real TerminalApproach distance from `stage-obs`.
                     if (phases.DiveStartU < 0f) phases.DiveStartU = flatDist;
                 }
                 if (phase == 2) terminalEntered = true;
@@ -1500,9 +1453,8 @@ namespace AutoTOT
                 if (trackDiag && t + dt >= nextSample)
                 {
                     float slantKm = (predTgt - pos).magnitude * GameUnits.MetersPerUnity / 1000f;
-                    // hdgErr and roll: without them the trace shows only the projection the
-                    // coupled turn writes to, so a turn that never slows down looks identical
-                    // to one that does. hdgErr is signed, roll folded to +/-180.
+                    // hdgErr and roll: without them, a turn that never slows down looks the same in the trace
+                    // as one that does. hdgErr is signed; roll is folded to ±180.
                     float hdgErr = Mathf.DeltaAngle(YawOf(horizDir), YawOf(horizDirTarget));
                     float rollDeg = Mathf.DeltaAngle(0f, GameMath.QEulerAngles(att).z);
                     Bootstrap.Log.LogInfo(

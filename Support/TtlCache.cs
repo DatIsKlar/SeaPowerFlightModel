@@ -4,19 +4,18 @@ using UnityEngine;
 namespace AutoTOT
 {
     /// <summary>
-    /// Small TTL cache clocked by <see cref="Time.unscaledTime"/> (real seconds, unaffected by pause and time
-    /// compression), for per-frame UI paths such as flight-time ETAs and launcher facts. Inserting a new key
-    /// into a full cache drops expired entries first, then the oldest quarter if it is still full.
-    /// Allocation-free apart from two scratch lists.
+    /// Small TTL cache on <see cref="Time.unscaledTime"/> (real seconds; ignores pause and compression), for
+    /// per-frame paths such as ETAs and launcher facts. A new key in a full cache drops expired entries first,
+    /// then the oldest quarter. No allocation apart from two scratch lists.
     /// </summary>
     internal sealed class TtlCache<TKey, TValue>
     {
         private struct Entry
         {
-            // When the entry was written, which its TTL runs from.
+            // When the entry was written; its TTL runs from here.
             public float StampUnscaled;
-            // When the value's inputs were taken, which its reported age runs from. Equal to the stamp unless
-            // the writer supplied an earlier origin, as a worker's answer does.
+            // When the value's inputs were taken; its reported age runs from here. Equal to the stamp unless the
+            // writer gave an earlier origin (as a worker's answer does).
             public float OriginUnscaled;
             public TValue Value;
         }
@@ -51,9 +50,8 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Live value plus its age in the TTL's real seconds, for a caller that records staleness itself: a
-        /// shared entry may have been computed up to a whole TTL ago, and one written with an origin is older
-        /// still by the time between its origin and its write.
+        /// Live value plus its age in real seconds, for a caller that tracks staleness. A shared entry may be up
+        /// to a whole TTL old; one written with an origin is older still, by the gap between origin and write.
         /// </summary>
         public bool TryGet(TKey key, out TValue value, out float ageSeconds)
         {
@@ -78,8 +76,8 @@ namespace AutoTOT
         public void Set(TKey key, TValue value) => Set(key, value, Time.unscaledTime);
 
         /// <summary>
-        /// Insert or overwrite a value whose inputs were taken at <paramref name="originUnscaled"/> (on this
-        /// cache's clock). The TTL still runs from now; only the age <see cref="TryGet(TKey, out TValue, out float)"/>
+        /// Insert or overwrite a value whose inputs were taken at <paramref name="originUnscaled"/> (this cache's
+        /// clock). The TTL still runs from now; only the age <see cref="TryGet(TKey, out TValue, out float)"/>
         /// reports starts at the origin.
         /// </summary>
         public void Set(TKey key, TValue value, float originUnscaled)
@@ -90,8 +88,8 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// The last value written for the key, expired or not, for a display that would rather show a slightly old
-        /// number than recompute it this frame. False once the entry has been evicted. Not counted as a hit or miss.
+        /// The last value written for the key, expired or not, for a display that prefers a slightly old number to
+        /// a recompute this frame. False once evicted. Not counted as a hit or miss.
         /// </summary>
         public bool TryGetStale(TKey key, out TValue value)
         {
@@ -105,9 +103,8 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Make room: drop expired entries, then the oldest quarter if the cache is still full of live ones.
-        /// Clearing everything would make every key miss at once and re-solve a large strike on the main
-        /// thread in one frame.
+        /// Make room: drop expired entries, then the oldest quarter if still full. Clearing everything would make
+        /// every key miss at once and re-solve a large strike on the main thread in one frame.
         /// </summary>
         private void Evict(float now)
         {

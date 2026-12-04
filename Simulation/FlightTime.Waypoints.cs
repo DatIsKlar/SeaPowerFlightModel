@@ -3,13 +3,13 @@ using UnityEngine;
 namespace AutoTOT
 {
     /// <summary>
-    /// The waypoint route a non-kinematic round flies against a surface target, and the point on it the round
-    /// steers at. Each leg is an Immediate (or Linear) waypoint, and the missile steers at a look-ahead point
-    /// that <c>Waypoint.CalculatePointAtTime</c> (Waypoint.cs:423) places by lerping from the missile toward
-    /// the target by <c>flatV * T / distance-to-waypoint</c>, so the lead grows without limit as a boundary
-    /// nears and the round flattens before every boundary.
+    /// The waypoint route a non-kinematic round flies against a surface target, and the point it steers at.
+    /// Each leg is an Immediate (or Linear) waypoint. <c>Waypoint.CalculatePointAtTime</c> (Waypoint.cs:423)
+    /// places the look-ahead point by lerping from the missile toward the target by
+    /// <c>flatV * T / distance-to-waypoint</c>. The lead grows without limit near a boundary, so the round
+    /// flattens before every boundary.
     ///
-    /// Pure functions of values resolved at setup, so this runs in the lab and on the estimator threads.
+    /// Pure functions of setup values, so this runs in the lab and on estimator threads.
     /// </summary>
     internal static partial class FlightTime
     {
@@ -41,9 +41,9 @@ namespace AutoTOT
                 SkipNext = skipNext;
             }
 
-            /// <summary>Waypoint.UpdateAndGetActiveWaypoint (Waypoint.cs:687-694): a completed leg
-            /// that asks to skip the next one hands it its own settings, keeping the next leg's
-            /// boundary, and clears the flag on the copy.</summary>
+            /// <summary>Waypoint.UpdateAndGetActiveWaypoint (Waypoint.cs:687-694): a completed leg flagged to
+            /// skip the next one gives it its own settings (keeping the next leg's boundary) and clears the
+            /// flag on the copy.</summary>
             internal WaypointLeg WithSettingsOf(in WaypointLeg s)
                 => new WaypointLeg(EndDist, s.Alt, s.ClimbDeg, s.DescentDeg, s.ClampAngles, s.Mode,
                                    false);
@@ -55,14 +55,16 @@ namespace AutoTOT
 
         /// <summary>
         /// Missile.CreateWaypointConfigs (Missile.cs:2145-2425) for a non-kinematic round against a surface
-        /// target, followed by FastForwardWaypoints (Missile.cs:2809). Takes the raw ammunition values, in
-        /// Unity units and degrees, so the lab can rebuild the route from a capture; null when there is no
-        /// route. A terrain follower's AboveTerrain heights equal absolute height plus the wave height over
-        /// open sea (TerrainUtils.cs:1590-1607), so the route is shared; flight over land is not modelled. A
-        /// group leader's final-flight and terminal legs fly GroupLeaderAlt (Missile.cs:2245, :2310); pass a
-        /// negative <paramref name="groupLeaderAlt"/> for a round that does not lead. Every round of an
-        /// ammunition with GroupSize above 1 joins or creates a group (Missile.cs:2129, :3244), so a single
-        /// round leads a group of one.
+        /// target, then FastForwardWaypoints (Missile.cs:2809). Takes raw ammo values (Unity units, degrees) so
+        /// the lab can rebuild the route from a capture. Null when there is no route.
+        ///
+        /// A terrain follower's AboveTerrain heights over open sea are absolute height plus wave height
+        /// (TerrainUtils.cs:1590-1607), so it shares the route. Flight over land is not modelled.
+        ///
+        /// A group leader flies GroupLeaderAlt on its final-flight and terminal legs (Missile.cs:2245, :2310).
+        /// Pass a negative <paramref name="groupLeaderAlt"/> for a non-leader. Every round of ammo with
+        /// GroupSize above 1 joins or creates a group (Missile.cs:2129, :3244), so a lone round leads a group of
+        /// one.
         /// </summary>
         internal static WaypointLeg[] BuildNonKinLegs(
             float launchFlat, float targetAlt,
@@ -98,9 +100,9 @@ namespace AutoTOT
                 float alt = terminalAltRaw;
                 if (alt < 0f && legs.Count != 0)
                     alt = finalFlightDist > 0f ? finalFlightAlt : seaSkimAlt;
-                // A negative height left over is OnLineToTarget, which flies Linear to the target,
-                // but only for an Absolute height: a terrain follower's AboveTerrain height is
-                // floored at the surface instead (Missile.cs:2235-2239).
+                // A remaining negative height means OnLineToTarget (fly Linear to the target), but only for an
+                // Absolute height. A terrain follower's AboveTerrain height is floored at the surface instead
+                // (Missile.cs:2235-2239).
                 bool onLine = alt < 0f && !terrainFollow;
                 // The leader's height replaces the value AFTER the on-line test (Missile.cs:2245).
                 if (leader) alt = groupLeaderAlt;
@@ -125,17 +127,16 @@ namespace AutoTOT
             }
             if (maxLoftAlt > 0f)
             {
-                // Non-kinematic and not an air target: Immediate, steering to LoftHeight, which is
-                // the declared ceiling with that same ceiling as its minimum (Missile.cs:2351-2419,
-                // Waypoint.GetDesiredHeight).
+                // Non-kinematic, not an air target: Immediate, steering to LoftHeight. That is the declared
+                // ceiling, with the same ceiling as its minimum (Missile.cs:2351-2419, Waypoint.GetDesiredHeight).
                 legs.Add(new WaypointLeg(d, maxLoftAlt, maxLoftAngle, finalFlightAngle,
                                          true, WaypointLegMode.Immediate, !loftToSkim));
             }
             if (legs.Count == 0) return null;
             legs.Reverse();
 
-            // FastForwardWaypoints at creation: drop leading legs the round is already inside.
-            // Their settings are never copied here, because the launch point is not outside them.
+            // FastForwardWaypoints at creation: drop leading legs the round is already inside. Their settings
+            // are never copied, since the launch point is not outside them.
             while (legs.Count > 1 && launchFlat <= legs[0].EndDist) legs.RemoveAt(0);
             return legs.ToArray();
         }
@@ -144,17 +145,17 @@ namespace AutoTOT
         private const float WaypointMinHeightU = 0.001f;
 
         /// <summary>
-        /// Waypoint.CalculateFuturePointRecursive and CalculatePointAtTime (Waypoint.cs:393-463).
-        /// Returns the look-ahead point as (flat distance to target, height).
+        /// Waypoint.CalculateFuturePointRecursive and CalculatePointAtTime (Waypoint.cs:393-463). Returns the
+        /// look-ahead point as (flat distance to target, height).
         ///
-        /// When the look-ahead runs past the active leg's boundary the game continues into the next
-        /// leg from the boundary, at the height the missile would reach there, using that leg's OWN
-        /// settings: the skip-copy happens only when a leg completes. That is why a loft round dips
-        /// briefly toward sea-skimming height just before its first boundary.
+        /// When the look-ahead runs past the active leg's boundary, the game continues into the next leg from
+        /// the boundary, at the height the missile would reach there, with that leg's OWN settings (the
+        /// skip-copy only happens when a leg completes). That is why a loft round dips briefly toward
+        /// sea-skimming height just before its first boundary.
         ///
-        /// <paramref name="popUpHeight"/> is the terminal pop-up's height when a look-ahead that reaches
-        /// the pop-up leg should follow its KappaLoft curve (0: take the leg's end height), with the
-        /// target's height and the pop-up angle that curve needs.
+        /// <paramref name="popUpHeight"/>: the terminal pop-up's height, if a look-ahead reaching the pop-up leg
+        /// should follow its KappaLoft curve (0: use the leg's end height). The curve also needs the target's
+        /// height and the pop-up angle.
         /// </summary>
         internal static Vector2 WaypointPointAtTime(WaypointLeg[] legs, int activeIdx,
                                                      in WaypointLeg active, float legProgress,
@@ -185,8 +186,8 @@ namespace AutoTOT
                     float lead = fromS * fraction;
                     bool clamp = leg.ClampAngles;
                     float climbDeg = leg.ClimbDeg, descentDeg = leg.DescentDeg;
-                    // A look-ahead that reaches the pop-up leg takes that leg's own KappaLoft height and
-                    // climb limit, as Waypoint.CalculateFuturePointRecursive does, instead of its end height.
+                    // A look-ahead reaching the pop-up leg uses that leg's KappaLoft height and climb limit (as
+                    // Waypoint.CalculateFuturePointRecursive does), not its end height.
                     if (popUpHeight > 0f && leg.Mode == WaypointLegMode.Kappa && k != activeIdx)
                     {
                         h = TerminalPopUpAltitude(progress, lastAlt, popUpTargetAlt, popUpHeight,
@@ -206,8 +207,8 @@ namespace AutoTOT
                     return new Vector2(fromS - lead, Mathf.Max(h, WaypointMinHeightU));
                 }
 
-                // Into the next leg. The boundary height is the MISSILE's height projected by this
-                // level's time-to-boundary, not an accumulated one (Waypoint.cs:412).
+                // Into the next leg. The boundary height is the MISSILE's height projected by this level's
+                // time-to-boundary, not an accumulated one (Waypoint.cs:412).
                 look -= timeToEnd;
                 float boundaryY = posY + timeToEnd * verticalSpeed;
                 fromS = leg.EndDist;
@@ -222,8 +223,8 @@ namespace AutoTOT
 
         private const float WaypointAngleEpsilonDeg = 0.001f;
 
-        /// <summary>CalculatePointAtTime drops the angle clamp once the look-ahead point is this far
-        /// through its waypoint (Waypoint.cs:444).</summary>
+        /// <summary>Past this progress through its waypoint, CalculatePointAtTime drops the angle clamp
+        /// (Waypoint.cs:444).</summary>
         private const float WaypointClampProgressLimit = 0.95f;
 
         /// <summary>A completed leg hands on its settings only past this progress (Waypoint.cs:687).</summary>

@@ -16,24 +16,21 @@ namespace AutoTOT.Lab
     internal static partial class Program
     {
         /// <summary>
-        /// Puts the round's recorded altitude against the model's, sample for sample.
+        /// The round's recorded altitude beside the model's, sample for sample.
         ///
-        /// Peak altitude alone cannot separate the two ways a round ends up below its commanded
-        /// altitude. If the recorded climb is still rising when it turns over, the round ran out of
-        /// distance and the climb is rate-limited by something we do not model. If it flattens
-        /// early and holds, it was commanded to a lower altitude than we think.
+        /// Peak altitude alone cannot tell why a round stays below its commanded altitude. Still rising when it
+        /// turns over: it ran out of distance, and something unmodelled limits the climb rate. Flattens early and
+        /// holds: it was commanded lower than we think.
         /// </summary>
         /// <summary>
-        /// How much the model's flight time moves with the per-round thrust roll, for one captured
-        /// round. The game rolls <c>1.02 - rand/25</c> and multiplies thrust by it, and the scorer
-        /// replays each round with the value it flew on the grounds that this removes the roll. It
-        /// only removes it if the model's response matches the game's, and on `plan_yj-20` at 65 nm
-        /// it does not: see docs/plans/open/yj-20-motor-sensitivity.md. Live rounds give the game's
-        /// side of that comparison but carry sampling noise; this gives the model's side exactly.
+        /// How much the model's flight time moves with the thrust roll, for one round. The game multiplies thrust
+        /// by <c>1.02 - rand/25</c>. The scorer replays each round with the value it flew, which only removes the
+        /// roll if the model responds like the game. On `plan_yj-20` at 65 nm it does not (see
+        /// docs/plans/open/yj-20-motor-sensitivity.md). Live rounds give the game's side, with sampling noise;
+        /// this gives the model's side exactly.
         ///
-        /// Reported as seconds per unit of motor and as a multiple of the round's own flight time,
-        /// which is the form the two sides are compared in. The game's figure sits at 1.14 to 1.18
-        /// on every family measured so far.
+        /// Reported in seconds per unit of motor and as a multiple of the flight time, the form both sides are
+        /// compared in. The game's figure is 1.14 to 1.18 on every family measured so far.
         /// </summary>
         private static int Motor(string[] args)
         {
@@ -63,8 +60,8 @@ namespace AutoTOT.Lab
                 Console.WriteLine($"{m,8:F4}{est,12:F3}");
             }
 
-            // Least squares over whatever scales were asked for, so an uneven sweep still reports
-            // one slope rather than a pair of endpoints that happen to bracket a kink.
+            // Least squares over all requested scales, so an uneven sweep gives one slope, not two endpoints
+            // that happen to straddle a kink.
             float mx = pts.Average(p => p.m), my = pts.Average(p => p.est);
             float den = pts.Sum(p => (p.m - mx) * (p.m - mx));
             float slope = den > 0f ? pts.Sum(p => (p.m - mx) * (p.est - my)) / den : 0f;
@@ -118,10 +115,8 @@ namespace AutoTOT.Lab
             }
             FlightTime.OfflineMotorScale = 1f;
 
-            // Model samples from the trace it just produced. Speed as well as altitude: the trace
-            // has always carried it and the column dropped it, which left the one question the
-            // command cannot otherwise answer, whether a timing difference is a path difference or
-            // a speed difference, needing a second tool.
+            // Model samples from the trace just produced. Speed as well as altitude, so one command can tell a
+            // path difference from a speed difference.
             var model = new List<(float T, float Alt, float Spd)>();
             foreach (Match m in Regex.Matches(sw.ToString(), @"t\+([0-9.]+)s spd (\d+)kn alt ([0-9.]+)"))
                 model.Add((float.Parse(m.Groups[1].Value, Inv),
@@ -154,9 +149,8 @@ namespace AutoTOT.Lab
             return 0;
         }
 
-        /// <summary>Model altitude and speed at the sample nearest this time. The recorded track
-        /// and the model trace run on different cadences, so neither can be indexed by the other.
-        /// </summary>
+        /// <summary>Model altitude and speed at the sample nearest this time. The recorded track and the model
+        /// trace use different cadences, so neither can index the other.</summary>
         private static (float Alt, float Spd) NearestSample(List<(float T, float Alt, float Spd)> model,
                                                             float t)
         {
@@ -170,8 +164,8 @@ namespace AutoTOT.Lab
         }
 
         /// <summary>
-        /// Replays one round with the step trace on, printing the same sim-track lines the mod
-        /// emits in game. This is how a disagreement gets localised to a phase.
+        /// Replays one round with the step trace on, printing the same sim-track lines as the mod. Use it to
+        /// find which phase a disagreement starts in.
         /// </summary>
         private static int Trace(string[] args)
         {
@@ -182,10 +176,8 @@ namespace AutoTOT.Lab
                 return 2;
             }
 
-            // --motor replays the same input at a thrust multiplier of your choosing instead of the
-            // one the round flew. Two traces of one input at two multipliers isolate the model's
-            // response to thrust from every other difference between two rounds, which is what the
-            // live salvo cannot do: its rounds differ in geometry as well as motor.
+            // --motor replays at a chosen thrust multiplier instead of the flown one. Two traces at two
+            // multipliers isolate the response to thrust. A live salvo cannot: its rounds differ in geometry too.
             float motorOverride = -1f;
             var rest = new List<string>();
             for (int k = 0; k < args.Length; k++)
@@ -234,12 +226,11 @@ namespace AutoTOT.Lab
         }
 
         /// <summary>
-        /// leadcheck: every lead frame of the guard tracks under the given directories, replayed
-        /// through FlightTime.LeadInterceptTime with the frame's own recorded known target, known
-        /// velocity, position, speed and travelled distance, against the intercept point the game
-        /// recorded on that frame. This checks the port, not the step loop: the step loop supplies
-        /// the same inputs from its own modelled state. Frames within 5 u of the known target are
-        /// skipped, as in the Python reference (max-solo-error-below-1s.leadport.py).
+        /// leadcheck: replays every lead frame of the guard tracks through FlightTime.LeadInterceptTime, using
+        /// the frame's recorded known target, known velocity, position, speed and travelled distance. Compares
+        /// with the intercept point the game recorded. This checks the port, not the step loop (which supplies
+        /// the same inputs from its modelled state). Frames within 5 u of the known target are skipped, as in
+        /// the Python reference (max-solo-error-below-1s.leadport.py).
         /// </summary>
         private static int LeadCheck(string[] args)
         {
@@ -297,17 +288,15 @@ namespace AutoTOT.Lab
         }
 
         /// <summary>
-        /// pathcmp: the model's flight beside the recorded one, matched on flat distance to the target's
-        /// centre, so a timing error can be put at the phase that makes it. dt is the model's time at a
-        /// recorded point minus the real time there; a dt that steps between two rows was made between
-        /// them. Replays the way score does: the rail flown, the target velocity rounded, the round's own
-        /// motor roll and physics steps. --no-hull ends the replay 3 u from the centre instead of at the hull.
+        /// pathcmp: the model's flight beside the recorded one, matched on flat distance to the target's centre,
+        /// to find the phase where a timing error arises. dt = model time minus real time at each recorded point;
+        /// if dt jumps between two rows, the error was made between them. Replays like score: flown rail, rounded
+        /// target velocity, the round's motor roll and physics steps. --no-hull ends 3 u from the centre instead.
         /// </summary>
         /// <summary>
-        /// The motor clock for the AUTOTOT_THRUST_FRAMES and AUTOTOT_THRUST_LAG counterfactuals. The
-        /// game reads the motor clock from missionElapsedTime, which advances once per rendered frame.
-        /// FlightTrack rows are stamped with that clock at a 0.25 s cadence for the first 5 s, so each
-        /// row is a frame start; each gap is split into the given number of equal frames.
+        /// The motor clock for the AUTOTOT_THRUST_FRAMES and AUTOTOT_THRUST_LAG counterfactuals. The game's motor
+        /// clock is missionElapsedTime, which advances once per rendered frame. FlightTrack rows use that clock
+        /// every 0.25 s for the first 5 s, so each row is a frame start. Each gap is split into equal frames.
         /// </summary>
         internal static void SetThrustClock(Dictionary<string, string> r)
         {
@@ -449,10 +438,10 @@ namespace AutoTOT.Lab
         }
 
         /// <summary>
-        /// popcheck: the model's waypoint look-ahead (FlightTime.WaypointPointAtTime) against the game's own
-        /// DesiredPosition (1.5 s) and FuturePosition (8 s), which the guard track records, on every frame
-        /// whose 8 s look-ahead reaches a terminal pop-up leg. Each frame's own recorded state is the input,
-        /// so this checks the look-ahead port and nothing upstream of it. Heights in Unity units.
+        /// popcheck: the model's waypoint look-ahead (FlightTime.WaypointPointAtTime) against the game's recorded
+        /// DesiredPosition (1.5 s) and FuturePosition (8 s), on every frame whose 8 s look-ahead reaches a
+        /// terminal pop-up leg. Input is each frame's recorded state, so only the look-ahead port is tested.
+        /// Heights in Unity units.
         /// </summary>
         private static int PopUpCheck(string[] args)
         {
@@ -510,11 +499,10 @@ namespace AutoTOT.Lab
         }
 
         /// <summary>
-        /// stepcmp: the model's own flight from one capture at two integration steps, side by side at common
-        /// times, to find where a step-size difference is made ("Production-step lateness" in
-        /// max-solo-error-below-1s.md). The input as dumped, motor 1, constant steps. dT converts the flat
-        /// distance difference into seconds at the first step's closing speed; it grows where the difference
-        /// is being made.
+        /// stepcmp: one capture flown at two integration steps, side by side at common times, to find where a
+        /// step-size difference arises ("Production-step lateness" in max-solo-error-below-1s.md). Input as
+        /// dumped, motor 1, constant steps. dT converts the flat distance difference to seconds at the first
+        /// step's closing speed; it grows where the difference is made.
         /// </summary>
         private static int StepCompare(string[] args)
         {
@@ -600,11 +588,10 @@ namespace AutoTOT.Lab
         }
 
         /// <summary>
-        /// kappacheck (D-SAM1): on each loft guard frame of a kinematic round, the game's recorded
-        /// DesiredPosition height against (a) a port of Waypoint.GetOrComputeLoftParams and
-        /// GetKappaLoftAltitude fed the frame's own state, and (b) the model's Kappa-block command
-        /// replicated with the same state and progress. Heights in Unity units, pitch in degrees.
-        /// The replication of (b) is a copy of FlightTime.Solve's arithmetic for this check only.
+        /// kappacheck (D-SAM1): on each loft guard frame of a kinematic round, the recorded DesiredPosition height
+        /// against (a) a port of Waypoint.GetOrComputeLoftParams and GetKappaLoftAltitude fed the frame's state,
+        /// and (b) the model's Kappa-block command at the same state and progress. (b) copies FlightTime.Solve's
+        /// arithmetic, for this check only. Heights in Unity units, pitch in degrees.
         /// </summary>
         private static int KappaCheck(string[] args)
         {
@@ -647,14 +634,14 @@ namespace AutoTOT.Lab
                         float pct = float.Parse(f["pctDone"], Inv), flatV = float.Parse(f["ctxFlatV"], Inv);
                         float boundary = float.Parse(f.GetValueOrDefault("boundary", "0"), Inv);
                         if (pct >= 0.95f || flatV <= 0f || pos.y < 0.3f) continue;
-                        // The waypoint's end point: on the flat line from its start point to the target, the
-                        // waypoint's distance short of the target, at the target's height (OnLineToTarget).
+                        // Waypoint end point: on the flat line from start to target, the waypoint's distance short
+                        // of the target, at target height (OnLineToTarget).
                         Vector2 toStart = new Vector2(last.x - tgt.x, last.z - tgt.z);
                         Vector2 dir = toStart.sqrMagnitude > 1e-6f ? toStart.normalized : Vector2.zero;
                         Vector3 aim = new Vector3(tgt.x + dir.x * boundary, tgt.y, tgt.z + dir.y * boundary);
                         float magnitude = new Vector2(aim.x - last.x, aim.z - last.z).magnitude;
-                        // The steering point's progress is the lead over the distance to the TARGET, while the
-                        // curve is measured over the leg's own length (the first run's 0.743 against 0.747).
+                        // Steering-point progress is the lead over distance to the TARGET; the curve is measured
+                        // over the leg's own length (0.743 vs 0.747 on the first run).
                         float remaining = new Vector2(tgt.x - pos.x, tgt.z - pos.z).magnitude;
                         if (magnitude < 1f || remaining < Eps) continue;
                         // Waypoint.CalculatePointAtTime's progress for the 1.5 s point.
@@ -721,9 +708,9 @@ namespace AutoTOT.Lab
                         float floorAlt = pos.y + look * (correctionAlt - pos.y) / correctionRun;
                         float model = Mathf.Max(tangentAlt, floorAlt);
 
-                        // The model's own curve (AltNodes over the model's route length) through the game's
-                        // look-ahead arithmetic: the curve's height at the steering point's progress, placed at the
-                        // lead distance, with the game's 8 s floor.
+                        // The model's curve (AltNodes over its route length) through the game's look-ahead
+                        // arithmetic: height at the steering point's progress, at the lead distance, with the game's
+                        // 8 s floor.
                         float dN = prog - pct;
                         float runN = Mathf.Max(dN * routeDist, 0.001f);
                         float h0N = FlightTime.InterpNodeAltOffline(nodes, routeDist * pct);

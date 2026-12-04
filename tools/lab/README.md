@@ -1,397 +1,417 @@
 # Offline replay lab
 
-Replays a solver input captured in game, at any integration step size, without running the game.
+Replays a solver input captured in game, at any integration step, without running the game.
 
 ## Why
 
-Comparing two step sizes by flying the same mission twice does not work. The shooter and the target
-are both under way, so a second run does not reproduce the launch geometry, and on a long
-sea-skimming shot 100 m of range difference is already 0.37 s of flight time. Every round also draws
-its own random motor performance (`Missile.cs`, `_motorPerformance = 1.02 - rand/25`), worth up to
-±2% of flight time on its own. Both effects are larger than the difference being measured.
+Flying the same mission twice cannot compare two step sizes. Shooter and target are both moving, so
+the second run has different launch geometry. On a long sea-skimming shot, 100 m of range is already
+0.37 s of flight time. Each round also rolls its own motor performance (`Missile.cs`,
+`_motorPerformance = 1.02 - rand/25`), worth up to ±2% of flight time. Both effects are bigger than
+the difference being measured.
 
-Replaying one captured input removes both. Every solve reads identical values, so a difference
-between two rows is caused by the step size and nothing else.
+Replaying one captured input removes both. Every solve reads the same values, so any difference
+between two rows comes from the step size alone.
 
 ## Capturing an input
 
-Enable `TraceFlightModel` in the mod's config and fire. Each traced round writes one file to
-`BepInEx/AutoTOT-solve/`, alongside the `sim-launch` and `sim-track` lines it already emits.
+Turn on `TraceFlightModel` in the mod's config and fire. Each traced round writes one file to
+`BepInEx/AutoTOT-solve/`, next to the `sim-launch` and `sim-track` log lines.
 
-`FlightTime.SolveInput` is a pure value, and the step loop reads no Unity API and no mutable game
-state. The dump includes both the configured loft ceiling and the range-dependent altitude selected
-by `MissileSimulator.SearchOptimalLoftAltitude`, plus the resulting Kappa nodes. It also records the
-raw terminal altitude/mode, `LoftToSkim`, and target type so terminal waypoint semantics do not have
-to be inferred. That struct and its recorded ammunition fields fully determine an estimate.
+`FlightTime.SolveInput` is a pure value. The step loop reads no Unity API and no mutable game state.
+The dump holds:
 
-## Running
+- the configured loft ceiling;
+- the range-dependent altitude chosen by `MissileSimulator.SearchOptimalLoftAltitude`, and the Kappa
+  nodes it produces;
+- the raw terminal altitude and mode, `LoftToSkim`, and the target type, so terminal waypoint rules
+  need not be guessed.
 
-Sweep one round, or a directory of them, across step sizes:
+That struct plus its recorded ammunition fields determine an estimate exactly.
 
-    dotnet run -- <dump-dir-or-file> [step ...]
+## Commands
 
-Score the whole corpus against what the rounds actually flew:
+All commands run as `dotnet run -- <command> ...`. `-` in place of a directory means the stored
+corpus, so `score -` is the usual command.
 
-    dotnet run -- score <corpus-dir> [step ...]
+| command | what it does |
+|---|---|
+| `<dump-dir-or-file> [step ...]` | sweep one round, or a folder of them, across step sizes |
+| `score <corpus-dir> [step ...]` | score the corpus against what the rounds actually flew |
+| `import <capture-dir> [corpus-dir]` | merge fresh captures into the stored corpus |
+| `index [corpus-dir]` | rebuild the corpus index |
+| `trace <solveinput-file> [step]` | replay one round with the full step trace |
+| `leadcheck <run-or-capture-dir> [...]` | check the lead-intercept port against flown guard frames |
+| `pathcmp <solveinput-file> [--no-hull] [--time]` | model flight beside recorded flight, matched on distance |
+| `stepcmp <solveinput-file> [stepA] [stepB] [every-s] [--raw t0 t1]` | model flight at two step sizes, side by side |
+| `popcheck <result-file-or-dir> [...]` | waypoint look-ahead against the game's steering points |
+| `kappacheck <result-file-or-dir> [...]` | kinematic loft steering against the live KappaLoft curve |
+| `motor <solveinput-file> [scale ...]` | how much the answer moves with the thrust roll |
+| `climb <solveinput-file>` | recorded altitude and speed beside the model's |
+| `selftest [corpus-dir]` | focused assertions |
+| `parity [corpus-dir] [--launch-estimate]` | check the lab replays the model the game ran |
+| `readouts [corpus-dir] [--rounds]` | the game's own map readouts against the flight |
+| `schedule <runs-dir> [...]` | score launch timing, not flight time |
 
-`AUTOTOT_SCORE_CSV=<file>` writes one keyed row per round beside the table:
-`key,label,actualFlight,offlineEst,offGap,motor,grouped,schema,flownRail,scored,formation,targetRounded,diveStartU,finalFlightStartU,offGapAtStep,hullArrival,arrivalFlatM,heightAt202M`,
-where `flownRail` is 1 for a round replayed on the rail it flew (see "launch rail" below), and the last two
-are the flat distance to the ship at which the first sweep column entered the terminal phase and the final
-flight, -1 when it never did, for reading against the recorded `StageEvents`. `offGapAtStep` is the
-table's `offGap@step`, blank where the round has no comparable step. The table prints a row per round but no
-key, so a round cannot be joined back to its capture and correlated against what it flew. That join
-is what a question like "why do this family's rounds disagree with each other" needs, as opposed to
-"how far is this family from the game", which the table already answers.
+With no steps given, sweeps use 0.1 (production), 0.05, 0.0333333 and 0.0166667 (the game's 30 Hz
+and 60 Hz physics steps), and 0.005.
 
-Merge freshly captured rounds into the stored corpus, and write its index:
+### score
 
-    dotnet run -- import <capture-dir> [corpus-dir]
-    dotnet run -- index [corpus-dir]
+`AUTOTOT_SCORE_CSV=<file>` writes one keyed row per round next to the table:
 
-Replay one round with the full step trace, which is how a disagreement gets localised to a phase.
-Its first line is the waypoint route the replay flies, or `none` when the capture predates it:
+`key,label,actualFlight,offlineEst,offGap,motor,grouped,schema,flownRail,scored,formation,targetRounded,diveStartU,finalFlightStartU,offGapAtStep,hullArrival,arrivalFlatM,heightAt202M`
 
-    dotnet run -- trace <solveinput-file> [step]
+- `flownRail` is 1 for a round replayed on the rail it flew (see [launch rail](#launch-rail)).
+- `diveStartU` and `finalFlightStartU` are the flat distances to the ship where the first sweep column
+  entered the terminal phase and the final flight. -1 means never. Read them against the recorded
+  `StageEvents`.
+- `offGapAtStep` is the table's `offGap@step`. Blank when the round has no comparable step.
+- `hullArrival` is 1 when a hull was applied. `arrivalFlatM` is the flat distance from the target's
+  centre at the end. `heightAt202M` is the round's height above the target's centre on its first step
+  inside 3 u.
 
-Check the port of the game's lead intercept point against the guard frames of flown rounds. Each frame's
-recorded known target, known velocity, position, speed and travelled distance go through
-`FlightTime.LeadInterceptTime`, and the result is compared with the intercept point the game recorded on
-that frame, overall and at the last frame before each stage change. Launch-state frames miss by design:
-the game computes no lead before ToBearing, so their recorded point is still the launch aim point.
+The table has no key column, so use the CSV to join a row back to its capture. You need that join
+for "why do this family's rounds disagree with each other". The table alone answers "how far is this
+family from the game".
 
-    dotnet run -- leadcheck <run-or-capture-dir> [...]
+### trace
 
-Put the model's flight beside the recorded one, matched on flat distance to the target's centre, to find the
-phase where a timing error is made. Each recorded `FlightTrack` sample and stage event gets the model's height,
-speed and pitch at the same distance and `dt`, the model's time there minus the real time; a `dt` that steps between
-two rows was made between them. It replays the way `score` does (rail flown, rounded target velocity, motor roll,
-recorded steps), and `--no-hull` ends the replay 3 u from the target's centre instead of at its hull. `--time` matches each
-row to the model at the same time since launch instead of the same distance, which is the comparison for a speed
-error (`dt` then reads zero):
+The first line is the waypoint route the replay flies, or `none` when the capture predates routes.
+Use this to find which phase a disagreement starts in. `--motor <value>` replays at a chosen motor
+multiplier. Two traces of one input at two multipliers isolate the model's response to thrust. A live
+salvo cannot do that, because its rounds differ in geometry too.
 
-    dotnet run -- pathcmp <solveinput-file> [--no-hull] [--time]
+### leadcheck
 
-Put the model's own flight at two integration steps side by side, at common times, to find where a step-size
-difference is made: flat distance, height, speed and pitch, and the flat difference converted to seconds. `--raw t0 t1`
-prints every step of both flights in that window with its flat closure and how far the flown and wanted headings sit
-from the bearing to the target:
+Feeds each guard frame's recorded known target, known velocity, position, speed and travelled
+distance through `FlightTime.LeadInterceptTime`. Compares the result with the intercept point the
+game recorded on that frame, overall and at the last frame before each stage change.
 
-    dotnet run -- stepcmp <solveinput-file> [stepA] [stepB] [every-s] [--raw t0 t1]
+Launch-state frames miss by design. The game computes no lead before ToBearing, so their recorded
+point is still the launch aim point.
 
-Check the model's waypoint look-ahead against the game's own steering points. The guard track records the
-game's `DesiredPosition` (1.5 s ahead) and `FuturePosition` (8 s ahead); `popcheck` feeds each frame's recorded
-state into `FlightTime.WaypointPointAtTime` on every frame whose look-ahead reaches a terminal pop-up leg and prints
-the recorded heights beside the port's, with the pop-up look-ahead off and on:
+### pathcmp
 
-    dotnet run -- popcheck <result-file-or-dir> [...]
+Each recorded `FlightTrack` sample and stage event gets the model's height, speed and pitch at the
+same flat distance to the target's centre, plus `dt`: the model's time there minus the real time. If
+`dt` jumps between two rows, the timing error was made between them.
 
-Check a kinematic loft round's steering against the game's live KappaLoft curve. On every ToBearing and
-MaintainLoftAlt guard frame `kappacheck` compares the recorded `DesiredPosition` height with a port of
-`Waypoint.GetOrComputeLoftParams` and `GetKappaLoftAltitude` fed the frame's own state, with the model's Kappa-block
-command at the same state, and with the model's own curve put through the game's look-ahead arithmetic:
+It replays the way `score` does: flown rail, rounded target velocity, motor roll, recorded steps.
 
-    dotnet run -- kappacheck <result-file-or-dir> [...]
+- `--no-hull` ends the replay 3 u from the target's centre instead of at the hull.
+- `--time` matches rows by time since launch instead of distance. Use it for a speed error (`dt` then
+  reads zero).
 
-Measure how much the model's answer moves with the per-round thrust roll, for one round:
+### stepcmp
 
-    dotnet run -- motor <solveinput-file> [scale ...]
+Shows flat distance, height, speed and pitch at common times for two steps, plus the flat difference
+in seconds. `--raw t0 t1` prints every step of both flights in that window, with flat closure and how
+far the flown and wanted headings are from the target bearing.
 
-`trace` takes `--motor <value>` to replay at a multiplier of your choosing rather than the one the
-round flew. Two traces of one input at two multipliers isolate the model's response to thrust from
-every other difference between two rounds, which a live salvo cannot do: its rounds differ in
-geometry as well as in motor.
+### popcheck
 
-Put the round's recorded altitude beside the model's, sample for sample:
+The guard track records the game's `DesiredPosition` (1.5 s ahead) and `FuturePosition` (8 s ahead).
+`popcheck` feeds each frame's state into `FlightTime.WaypointPointAtTime` on every frame whose
+look-ahead reaches a terminal pop-up leg. It prints the recorded heights beside the port's, with the
+pop-up look-ahead off and on.
 
-    dotnet run -- climb <solveinput-file>
+### kappacheck
 
-Run the focused assertions (stage and Kappa selectors, the waypoint route builder, legacy capture
-reconstruction):
+On every ToBearing and MaintainLoftAlt guard frame, compares the recorded `DesiredPosition` height
+with:
 
-    dotnet run -- selftest [corpus-dir]
-
-Check that the lab replays the model the game ran:
-
-    dotnet run -- parity [corpus-dir] [--launch-estimate]
-
-Compare the two flight times the game's tactical map shows (`GameTooltipEst`, the hover tooltip, and
-`GameAttackLineEst`, the attack line) with the recorded flight and with `EstAtLaunch`, per family. Only
-captures that carry the fields are read; grouped salvos are scored on their last round:
-
-    dotnet run -- readouts [corpus-dir] [--rounds]
-
-`-` in place of a directory means the stored corpus, so `score -` is the usual command.
-
-Set `AUTOTOT_NO_WAYPOINT_LEGS=1` to replay with the non-kinematic waypoint route switched off, so one
-build can be scored with and without it.
-
-Set `AUTOTOT_NO_LEAD_SWITCH=1` to measure stage switches to the ship again instead of to the missile's
-lead intercept point. A capture that predates the recorded switch target derives it from its raw
-ammunition fields; one without `Ammo.MaxLoftAltUnity` (before `rich-flight-v3`) keeps the older rule.
-
-A replay ends where the round's last step passes through the target's hull, as the mod's estimate does: the hull
-the capture recorded (`HullSource`, `HullLengthU`, `HullBeamU`, `HullHeightU`, `HullAxis`), sized by what the
-shooter's side knew (identified: the target's collider; a contact label showing a size class: that class's
-representative hull; noise or no track: the middle class). A capture from before the hull rule gets its target
-name's median hull from the corpus's world-aligned collider bounds and courses, which is what an identified target
-gets. Set `AUTOTOT_NO_HULL_ARRIVAL=1` to end every replay 3 u from the target's centre instead.
-The CSV carries `hullArrival` (1 when a hull was applied), `arrivalFlatM` (flat distance
-from the target's centre at the end of the replay) and `heightAt202M` (the round's height above the target's
-centre on its first step inside 3 u).
-
-Six corrections to the flight path are on in the mod, and each has a switch that turns it off for an A/B:
-
-- `AUTOTOT_NO_POPUP_LOOKAHEAD=1`: a steering look-ahead that reaches a terminal pop-up leg takes the leg's end
-  height again, instead of that leg's own curve and climb limit as `Waypoint.CalculateFuturePointRecursive` does.
-- `AUTOTOT_NO_POPUP_CLAMP=1`: a cruise missile's active pop-up leg is no longer held to its pop-up angle below
-  0.95 progress.
-- `AUTOTOT_NO_TERMINAL_TURN_STAGE=1`: the terminal vertical turn rate applies only inside a pop-up leg again,
-  instead of for the whole TerminalApproach stage (from the terminal distance once the flight is older than the
-  terminal delay, tested against the raw turn rate for a cruise missile and the derated one for a kinematic one).
-  The delay is the capture's `TerminalDelaySec`; an older capture takes it from `Ammo.TerminalDelay` and
-  `Ammo.MinLaunchRangeInMiles` when a disposable enrichment added them, and is 0 without them.
-- `AUTOTOT_NO_LIVE_KAPPA=1`: a kinematic loft round steers by the sampled `AltNodes` curve again, instead of the
-  live KappaLoft curve (from the round's position when its initial phase ends to the leg's end point, at the
-  steering point's progress by distance to the target, with no `MaxLoftAngle` clamp).
-- `AUTOTOT_NO_ROTATE_DEADBAND=1`: a kinematic surface-target round always turns, instead of holding its nose on a
-  step where its forward and its steering direction already agree to a dot above 1 - 1e-5 (0.256 degrees), as
-  Unity's `Vector3.RotateTowards` does in `WeaponBase.setCourseTowardsPosition`. The hold never applies in the
-  terminal split (angles by `MoveTowards`) or against an air target.
-- `AUTOTOT_NO_KIN_TERMINAL_LINE=1`: a kinematic round's Linear terminal leg starts at its geometric onset and flies
-  a pitch latched at entry again, instead of starting at the terminal distance (every altitude leg of a kinematic
-  round allows exceeding its angle limits, so it holds its height to the boundary) and steering each step at the
-  1.5 s point on the line from where it entered the leg to the terminal height. Reaches `plan_yj-20` and
-  `usn_rim-174b`.
-
-The game's motor clock is `GameTime.missionElapsedTime`, which advances once per rendered frame, so every tick of a
-frame reads the clock as the frame began and a booster burns on to the end of the frame its nominal end falls in.
-Set `AUTOTOT_THRUST_FRAMES=n` to take the motor clock from the recorded `FlightTrack` rows under 5 s (each row is a
-frame start at that cadence), each gap split into `n` equal frames. Set `AUTOTOT_THRUST_LAG=s` to delay the motor
-clock by `s` seconds after those rows, or everywhere when frames are unset. `AUTOTOT_THRUST_LAG=auto` delays it by
-half a frame of game time at the round's `MaxCompression` and 60 fps; `AUTOTOT_THRUST_LAG=recorded` by the round's
-own `ThrustClockLagSec`, a key only a disposable enrichment writes (0 when absent). The overrun is zero with a steady
-frame rate and random with an irregular one, so `recorded` is the replay of a per-round input, like the motor roll,
-and `auto` is kept only as the test that showed an expected lag does not belong in the estimator. `score` and
-`pathcmp` read both. Counterfactuals only.
-
-Set `AUTOTOT_NO_DOUBLE_CLOCK=1` to return the loop's float32 clock as the flight time again instead of the double sum
-of its steps. The float sum reads early on long flights at small steps (0.1 s short by 600 s at 1/60 s), which is what
-made the flown-step column look earlier than the 0.1 s production column.
-
-Set `AUTOTOT_NO_SEEKER_BRAKE=1` to gate the drag brake on the older `phase 2, height above 613.5 u, pitch below -40`
-stand-in instead of the seeker window, and `AUTOTOT_NO_KIN_LINE_LOOKAHEAD=1` to hold a kinematic round's height to the
-terminal distance instead of starting down where its 1.5 s look-ahead crosses into the terminal leg.
-
-Three counterfactuals of the production-step difference, each off by default: `AUTOTOT_ARRIVAL_INTERP=1` places the
-arrival inside its step, from the hull's slab entry fraction or the 3 u crossing; `AUTOTOT_GAME_ROUNDING=1` moves each
-step by the velocity the game realises on its float32 grid at the round's physics step, accumulated in double;
-`AUTOTOT_MOTOR_SUBSTEPS=1` integrates a kinematic round's thrust and drag in physics-step substeps while its motor
-burns. `score` sets the physics step per round from the capture. Counterfactuals only.
-
-Set `AUTOTOT_NO_TOBEARING_OWN_PITCH=1` to add the banking roll budget to the turn rate during a ToBearing
-turn-rate override again, as the model did before the override was found to give pitch its own rotation.
-
-Timing residuals use the same sign convention as the production mod: **actual flight time minus
-estimate**, so positive means the model predicted too little time. The two residuals are deliberately
-named separately because they do not use the same estimate:
-
-- `actualMinusLaunchEstimate` in `index.csv` compares the flight with `EstAtLaunch`, the estimate
-  recorded by the installed mod when the round launched;
-- `offGap@...` in `score` compares the flight with the current offline model replay, including that
-  round's recorded motor multiplier. `offGap@step` uses its recorded steady physics step.
-
-They can differ in magnitude even for the same round. Never negate or directly substitute one for
-the other.
-
-Results from `rich-flight-v1` and `v2` also include `WaypointTrack` at one-second cadence from 35 to
-65 seconds after launch, fields `t:mode:pitch:verticalSpeed:desiredY:futureY:num3:num7:num8:x:boundary`,
-mirroring the live `Missile.SetMissileCourse` pre-apex guard. `rich-flight-v3` drops it: every
-field it held is in `GuardTrack`, below. It is diagnostic evidence only and is not consumed by
-offline replay.
-
-`rich-flight-v2` results add `GuardTrack`, the same guard recomputed term for term from launch on:
-every 0.5 seconds through t+120, every 5 seconds after, and on both sides of any change in its
-discrete state (stage, active waypoint and pitch mode, each of the guard's three tests, and its
-result). The field order is written into the same file as `GuardTrackFields`. Vectors are `x,y,z`
-in Unity units, and the last field of each line is `cadence`, `change` or `before`. It is also
-diagnostic only.
-
-`StepChanges` on the result is `t:step` for every physics step the round flew under, starting with
-the step it launched on. `MinFlownStep` and `MaxFlownStep` say only that a step change happened
-somewhere; this says when. That matters because a step change is the largest single reason the
-corpus discards a round, 59 of 94 exclusions, and a change at t+0.3 while the frame rate is still
-settling after a mission load is a different fact about the round from one at apex under load.
-The scoring replay flies it. A round whose step moved is no longer excluded: `offGap@step` for such
-a round is a replay at the recorded timeline rather than at one averaged step, and its reported
-flown step is the time-weighted mean. A capture from before this field existed has no timeline and
-is still excluded, because for it no single step describes the flight.
+- a port of `Waypoint.GetOrComputeLoftParams` and `GetKappaLoftAltitude`, fed the frame's state;
+- the model's Kappa-block command at the same state;
+- the model's own curve, run through the game's look-ahead arithmetic.
 
 ### motor
 
-The scorer replays each round with the motor multiplier it flew, on the grounds that this removes
-the per-round thrust roll. That only holds while the model's response to thrust matches the game's.
-`motor` sweeps one captured input across a set of multipliers and reports
-`d(estimate)/d(motor)` in seconds per unit and as a multiple of the round's flight time, which is
-the form the live measurement comes in. The game's figure sits near 1.15 times the flight on every
-family measured so far; a model figure far from that for the same weapon is a defect in that
-weapon's thrust or drag handling, not in the motor term.
+The scorer replays each round with the motor multiplier it flew, to remove the thrust roll. That
+only works if the model responds to thrust like the game does. `motor` sweeps one input across
+several multipliers and reports `d(estimate)/d(motor)`, in seconds per unit and as a multiple of the
+flight time.
 
-### launch rail
-
-The scorer also replays a round that left a different fixed launcher from the one its capture
-modelled on the rail it actually flew, on the same footing as the motor multiplier: which canister a
-round leaves from is decided by the game after the solve. A ship with two opposed launchers for one
-ammunition can hand a round the other canister, and captures made before `e90c13f` recorded the
-canister the solve named, 180 degrees out on a Spruance Harpoon and worth 5 to 6 s of false gap.
-
-The flown heading is the first sample of the round's own `FlightTrack`, and the opening attitude is
-rebuilt from it with the mod's `FlightTime.YawOf`, which is what the mod now records at capture;
-`selftest` checks that rebuild against every recorded attitude. It applies only above a 90 degree
-disagreement. Over the corpus the two headings either agree to 0.05 degrees, differ by a steady 2.5
-degrees on `wp_ss-n-3`, or differ by 180, so the threshold selects the different-launcher rounds and
-nothing else. `score` lists every round it replayed this way, `AUTOTOT_NO_FLOWN_HEADING=1` turns it
-off, and `parity` never substitutes, because it checks the input as it was solved.
-
-`rich-flight-v3` inputs add the last raw fields the waypoint route needs (`Ammo.TerminalDiveDistance`,
-`Ammo.MaxLoftAltUnity`, `Ammo.GroupLeaderAltUnity`), the route the mod built (`WaypointLegs`) and
-`GroupLeader`. The replay rebuilds the route from the raw fields and prints a `route mismatch` warning
-if it differs from the recorded one. A capture that lacks any raw route field replays with the older
-altitude-command law, exactly as before.
-
-Captures with schema `rich-flight-v1` additionally persist `FlightTrack` at the same adaptive
-cadence as the live/model log traces: 0.25 seconds through the first five seconds, one second through
-t+20, then seven seconds. Its fields are
-`t:px:py:pz:speed:pitch:heading:stage:flatM:slantM:tx:ty:tz:targetCourse:targetSpeed:groupActive:groupLeader:groupSpeed`.
-Positions are Unity units and target-relative distances are metres. This retains the missile path,
-target path, attitude, stage, and formation behavior even after the rotating game log is gone.
-`StageEvents` records each transition as
-`t:old>new:flatU:slantM:altU:speedKn`; `GroupChanges` records discrete group/leader changes while
-the continuously varying commanded group speed remains in `FlightTrack`.
-
-The paired files also carry `AmmoFingerprint`, an FNV-1a fingerprint of all raw ammunition fields
-used by the flight models. The `.solveinput` retains those raw controller/trajectory fields beside
-their resolved `SolveInput` values. This separates two revisions of a modded missile that reuse the
-same ammunition name. The fingerprint is provenance and change detection, not a security hash.
-
-Older kinematic-loft captures predate the resolved-altitude fields. The lab reconstructs those in
-memory through the game assembly's own optimizer and altitude-node builder before replay; it never
-uses `.result` timing or peak data as an input. New captures bypass that compatibility path.
-
-### parity
-
-Every offline score assumes the lab flies the same model the game ran. `parity` checks that.
-`rich-flight-v3` inputs record `InGameEstimate`, the value the mod's own step loop returned for
-that exact input, and `InGameStep`, the step it ran at (0.1 s in production). The lab replays the
-input at that step with the motor multiplier at 1.0, which is what the in-game estimator assumes,
-and reports any round that differs by more than 0.0005 s.
-
-Only captures made by a build compiled from the lab's current source can match; a capture from an
-older build is replaying different code. `--launch-estimate` falls back to `EstAtLaunch` for
-captures without `InGameEstimate`. On the builds that made those captures the value reached the
-tracker through the estimate cache, so it can belong to an earlier solve from a slightly different
-position: a difference of one or two 0.1 s steps against it says nothing about the lab. Current
-builds solve it from the round's own launch state with no cache between.
+The game's figure is near 1.15 times the flight on every family measured so far. A model figure far
+from that points to a defect in that weapon's thrust or drag handling, not in the motor term.
 
 ### climb
 
-Peak altitude alone cannot separate the two ways a round ends up below the altitude it was commanded
-to hold. If the recorded climb is still rising when the round turns over, it ran out of distance and
-the climb is rate-limited by something the model does not apply. If it flattens early and holds, it
-was commanded lower than the model thinks. Those are different defects with different fixes, and
-`climb` is what tells them apart. It needs the `Track` series, so a round captured before that was
-recorded has to be re-flown. It prints model speed beside recorded speed as well as altitude,
-because a timing difference is either a path difference or a speed difference and the altitude
-columns alone cannot say which.
+Peak altitude alone cannot tell two failures apart:
 
-With no steps given both sweep 0.1 (production), 0.05, 0.0333333 and 0.0166667 (the game's own 30 Hz
-and 60 Hz physics steps) and 0.005.
+- the recorded climb is **still rising** when the round turns over: it ran out of distance, and
+  something the model does not apply limits the climb rate;
+- the climb **flattens early and holds**: it was commanded lower than the model thinks.
+
+They need different fixes, and `climb` tells them apart. It needs the `Track` series, so older
+captures must be re-flown. It prints speed as well as altitude, because a timing difference is
+either a path difference or a speed difference.
+
+### selftest
+
+Checks the stage and Kappa selectors, the waypoint route builder, and legacy capture reconstruction.
+
+### parity
+
+Every offline score assumes the lab flies the model the game ran. `parity` checks it.
+
+`rich-flight-v3` inputs record `InGameEstimate` (what the mod's step loop returned for that input)
+and `InGameStep` (its step, 0.1 s in production). The lab replays the input at that step with motor
+1.0, as the in-game estimator assumes. It reports any round off by more than 0.0005 s.
+
+Only captures from a build of the lab's current source can match. An older capture replays
+different code.
+
+`--launch-estimate` falls back to `EstAtLaunch` for captures without `InGameEstimate`. On the builds
+that made those captures, that value came through the estimate cache, so it can belong to an
+earlier solve from a slightly different position. A one- or two-step (0.1 s) difference against it
+says nothing about the lab. Current builds solve it from the round's own launch state, with no cache.
+
+### readouts
+
+Compares the two flight times the game's tactical map shows with the recorded flight and with
+`EstAtLaunch`, per family. `GameTooltipEst` is the hover tooltip. `GameAttackLineEst` is the attack
+line. Only captures that carry these fields are read. Grouped salvos are scored on their last round.
+
+### schedule
+
+Reads a folder of live-test runs (AutoTOT's `tools/livetest/runs`) and joins each round's launch time
+to its order's registration. It compares two predictions of when each round leaves:
+
+- the coordinator's shot interval and release lead;
+- a per-round simulation of the game's launcher gates (`LaunchSchedule.Simulate` in `LabSchedule.cs`).
+
+```
+dotnet run -- schedule <runs-dir> [--overhead s] [--last-round-waits] [--last-round-waits-for sys,sys] [--orders]
+```
+
+The error is recorded minus predicted launch offset, averaged over a unit's rounds (the last round
+for a grouped salvo). A unit is either an order fired alone on its ship's weapon system, or every
+order that shared that system in the run. The coordinator centres a shared launch clock's rounds as
+one ripple, which is why they count as one unit.
+
+Two errors print:
+
+- from each order's release: this moves the time on target;
+- from the unit's own first launch: this separates cadence from the first round's lead.
+
+`AUTOTOT_SCHEDULE_CSV=<file>` writes a row per order. FireRate and salvo settings come from the
+installed game's `weapons.ini`.
+
+## Switches for A/B runs
+
+### Corrections that are on
+
+These are on by default, and all but the last are in the mod. Each switch turns one off.
+
+| switch | with the switch set |
+|---|---|
+| `AUTOTOT_NO_WAYPOINT_LEGS=1` | non-kinematic rounds use the altitude-command law instead of the waypoint route |
+| `AUTOTOT_NO_LEAD_SWITCH=1` | stage switches measure to the ship, not to the lead intercept point |
+| `AUTOTOT_NO_HULL_ARRIVAL=1` | every replay ends 3 u from the target's centre, not at its hull |
+| `AUTOTOT_NO_POPUP_LOOKAHEAD=1` | a look-ahead that reaches a pop-up leg takes the leg's end height, not the leg's own curve and climb limit (`Waypoint.CalculateFuturePointRecursive`) |
+| `AUTOTOT_NO_POPUP_CLAMP=1` | an active pop-up leg is no longer held to its pop-up angle below 0.95 progress |
+| `AUTOTOT_NO_TERMINAL_TURN_STAGE=1` | the terminal vertical turn rate applies only inside a pop-up leg, not for the whole TerminalApproach stage |
+| `AUTOTOT_NO_LIVE_KAPPA=1` | kinematic loft rounds steer by the sampled `AltNodes`, not the live KappaLoft curve |
+| `AUTOTOT_NO_ROTATE_DEADBAND=1` | a kinematic surface-target round always turns, even when forward and steering already agree |
+| `AUTOTOT_NO_KIN_TERMINAL_LINE=1` | a kinematic Linear terminal leg starts at the geometric onset and flies a pitch latched at entry |
+| `AUTOTOT_NO_KIN_LINE_LOOKAHEAD=1` | a kinematic round holds height to the terminal distance, instead of starting down when its 1.5 s look-ahead crosses into the terminal leg |
+| `AUTOTOT_NO_SEEKER_BRAKE=1` | the drag brake uses the old stand-in (phase 2, above 613.5 u, pitch below -40°), not the seeker window |
+| `AUTOTOT_NO_DOUBLE_CLOCK=1` | the flight time is the loop's float32 clock, not the double sum of its steps |
+| `AUTOTOT_NO_TOBEARING_OWN_PITCH=1` | the banking roll budget is added during a ToBearing turn-rate override |
+| `AUTOTOT_NO_FLOWN_HEADING=1` | `score` replays on the rail the capture modelled, not the rail flown |
+
+Notes on some of these:
+
+- **Lead switch.** A capture without a recorded switch target derives it from its raw ammunition
+  fields. One without `Ammo.MaxLoftAltUnity` (before `rich-flight-v3`) keeps the older rule.
+- **Terminal turn stage.** In the default mode, the rate applies from the terminal distance once the
+  flight is older than the terminal delay. It is tested against the raw turn rate for a cruise
+  missile and the derated rate for a kinematic one. The delay is the capture's `TerminalDelaySec`.
+  Older captures take it from `Ammo.TerminalDelay` and `Ammo.MinLaunchRangeInMiles` when an
+  enrichment added them, and use 0 otherwise.
+- **Live Kappa.** The curve runs from the round's position when its initial phase ends to the leg's
+  end point. It is read at the steering point's progress by distance to the target, with no
+  `MaxLoftAngle` clamp.
+- **Rotate deadband.** Unity's `Vector3.RotateTowards` in `WeaponBase.setCourseTowardsPosition` holds
+  the nose when the dot of forward and steering direction is above 1 - 1e-5 (0.256°). The hold never
+  applies in the terminal split (angles by `MoveTowards`) or against an air target.
+- **Kinematic terminal line.** Every altitude leg of a kinematic round may exceed its angle limits,
+  so the round holds height to the boundary. It then steers each step at the 1.5 s point on the line
+  from its entry point to the terminal height. Affects `plan_yj-20` and `usn_rim-174b`.
+- **Double clock.** The float sum reads early on long flights at small steps: 0.1 s short by 600 s at
+  1/60 s. That made the flown-step column look earlier than the 0.1 s production column.
+
+### Counterfactuals (off by default)
+
+These test ideas. None is in the mod.
+
+| switch | with the switch set |
+|---|---|
+| `AUTOTOT_ARRIVAL_INTERP=1` | arrival is placed inside its step, from the hull slab entry fraction or the 3 u crossing |
+| `AUTOTOT_GAME_ROUNDING=1` | each step moves by the velocity the game realises on its float32 grid at the round's physics step, summed in double |
+| `AUTOTOT_MOTOR_SUBSTEPS=1` | a kinematic round's thrust and drag integrate in physics-step substeps while the motor burns |
+| `AUTOTOT_BURNOUT_SUBSTEPS=1` | only the burnout step integrates in physics-tick substeps |
+| `AUTOTOT_LAUNCH_PHASE_RECORDED=1` | `score` uses the recorded end of each round's Launch state as its initial phase |
+| `AUTOTOT_THRUST_FRAMES=n` | the motor clock comes from the recorded `FlightTrack` rows under 5 s, each gap split into `n` frames |
+| `AUTOTOT_THRUST_LAG=s` | the motor clock lags by `s` seconds after those rows, or everywhere when frames are unset |
+
+`score` sets the physics step per round from the capture.
+
+**The thrust switches.** The game's motor clock is `GameTime.missionElapsedTime`. It advances once
+per rendered frame. Every tick in a frame reads the time the frame began, so a booster burns on to
+the end of the frame its nominal end falls in. Two special lag values:
+
+- `AUTOTOT_THRUST_LAG=auto`: half a frame of game time at the round's `MaxCompression` and 60 fps;
+- `AUTOTOT_THRUST_LAG=recorded`: the round's own `ThrustClockLagSec`, a key only an enrichment writes
+  (0 when absent).
+
+The overrun is zero at a steady frame rate and random at an irregular one. So `recorded` replays a
+per-round input, like the motor roll. `auto` is kept only as the test showing an expected lag does
+not belong in the estimator. `score` and `pathcmp` read both.
+
+## Residual sign
+
+Timing residuals use the mod's convention: **actual flight time minus estimate**. Positive means the
+model predicted too little time.
+
+There are two residuals with different names, because they use different estimates:
+
+- `actualMinusLaunchEstimate` in `index.csv` compares the flight with `EstAtLaunch`, the estimate the
+  installed mod recorded at launch;
+- `offGap@...` in `score` compares the flight with the current offline replay, using the round's
+  recorded motor multiplier. `offGap@step` uses its recorded steady physics step.
+
+They can differ even for the same round. Never swap one for the other.
+
+## Capture contents
+
+### Recorded tracks
+
+- **`FlightTrack`** (`rich-flight-v1` and later): sampled at the log cadence, every 0.25 s for 5 s,
+  every 1 s to t+20, then every 7 s. Fields:
+  `t:px:py:pz:speed:pitch:heading:stage:flatM:slantM:tx:ty:tz:targetCourse:targetSpeed:groupActive:groupLeader:groupSpeed`.
+  Positions are Unity units. Target-relative distances are metres. This keeps missile path, target
+  path, attitude, stage and formation data after the game log rotates.
+- **`StageEvents`**: one per transition, `t:old>new:flatU:slantM:altU:speedKn`.
+- **`GroupChanges`**: discrete group and leader changes. The commanded group speed stays in
+  `FlightTrack`.
+- **`WaypointTrack`** (`v1` and `v2` only): every 1 s from 35 to 65 s after launch, fields
+  `t:mode:pitch:verticalSpeed:desiredY:futureY:num3:num7:num8:x:boundary`, copying the live
+  `Missile.SetMissileCourse` pre-apex guard. `v3` drops it; `GuardTrack` holds every field.
+- **`GuardTrack`** (`v2` and later): the same guard recomputed term for term from launch on. Sampled
+  every 0.5 s to t+120, every 5 s after, and on both sides of any change in its discrete state
+  (stage, active waypoint, pitch mode, each of the three tests, the result). Field order is in
+  `GuardTrackFields`. Vectors are `x,y,z` in Unity units. The last field of each line is `cadence`,
+  `change` or `before`.
+
+`WaypointTrack` and `GuardTrack` are diagnostic only. Offline replay does not read them.
+
+### Step changes
+
+`StepChanges` lists `t:step` for every physics step the round flew under, starting with its launch
+step. `MinFlownStep` and `MaxFlownStep` only say a change happened. This says when.
+
+That matters: a step change is the biggest single reason the corpus drops a round (59 of 94
+exclusions). A change at t+0.3, while the frame rate settles after a mission load, is a different
+fact from one at apex under load.
+
+The scoring replay flies the timeline. A round whose step changed is no longer excluded. Its
+`offGap@step` replays the recorded timeline, and its reported flown step is the time-weighted mean.
+A capture from before this field has no timeline and is still excluded.
+
+### Route fields and provenance
+
+`rich-flight-v3` inputs add the last raw fields the waypoint route needs (`Ammo.TerminalDiveDistance`,
+`Ammo.MaxLoftAltUnity`, `Ammo.GroupLeaderAltUnity`), the route the mod built (`WaypointLegs`), and
+`GroupLeader`. The replay rebuilds the route from the raw fields and warns `route mismatch` if it
+differs. A capture missing any raw route field replays with the older altitude-command law.
+
+Both files carry `AmmoFingerprint`, an FNV-1a hash of every raw ammunition field the flight models
+use. The `.solveinput` keeps those raw fields next to their resolved `SolveInput` values. This tells
+apart two versions of a modded missile with the same name. The fingerprint is for change detection,
+not security.
+
+Older kinematic-loft captures lack the resolved-altitude fields. The lab rebuilds them in memory with
+the game assembly's own optimizer and node builder before replay. It never uses `.result` timing or
+peak data as input.
+
+### Launch rail
+
+The game picks which canister a round leaves from after the solve. A ship with two opposed launchers
+for one ammunition can fire from the other one. Captures before `e90c13f` recorded the canister the
+solve named, which is 180° off on a Spruance Harpoon and worth 5 to 6 s of false gap. So the scorer
+replays such a round on the rail it actually flew, just as it uses the flown motor multiplier.
+
+The flown heading is the first sample of the round's `FlightTrack`. The opening attitude is rebuilt
+from it with the mod's `FlightTime.YawOf`, the same function the mod now uses at capture. `selftest`
+checks that rebuild against every recorded attitude.
+
+It only applies above a 90° disagreement. In the corpus the two headings either agree to 0.05°,
+differ by a steady 2.5° (`wp_ss-n-3`), or differ by 180°. So the threshold picks out exactly the
+other-launcher rounds. `score` lists every round it replayed this way. `parity` never substitutes,
+because it checks the input as solved.
 
 ## The corpus
 
-`corpus/` beside this README is the stored set, one text pair per round, checked in. The game writes
-fresh captures to `BepInEx/AutoTOT-solve/`; `import` copies complete pairs across and never
-overwrites, so re-importing is safe and the corpus only grows. `index.csv` is derived by `index` and
-is never edited by hand.
+`corpus/` next to this README holds the stored rounds, one text pair per round, checked in. The game
+writes fresh captures to `BepInEx/AutoTOT-solve/`. `import` copies complete pairs and never
+overwrites, so re-importing is safe. `index.csv` is generated by `index`. Never edit it by hand.
 
-The generated index is ordered by kinematics class (`kinematic` first, then `non-kinematic`),
-ammunition, capture time, and key. Its leading provenance columns are `kinematics`, `modBuild`,
-`artifactSha256`, `captureSchema`, and `buildNote`. New captures record the assembly MVID as
-`ModBuild`, which distinguishes development builds that share the same public mod version.
-`build-map.csv` supplies exact artifact hashes for older captures where the installed DLL is known;
-unattributable historical builds remain explicitly `unknown` rather than being guessed.
+The index is sorted by kinematics class (`kinematic` first), ammunition, capture time and key. Its
+first columns are provenance: `kinematics`, `modBuild`, `artifactSha256`, `captureSchema`,
+`buildNote`. New captures record the assembly MVID as `ModBuild`, which tells apart dev builds with
+the same public version. `build-map.csv` maps older captures to DLL hashes where the installed DLL is
+known. The rest stay `unknown`.
 
-Each round contributes two files: the `.solveinput` written when it was solved, and a `.result`
-written when it landed, carrying the actual flight time, the full sampled flight/target track, stage
-and group transitions, final range, whether the seeker switched target, the per-round motor roll,
-and the time-compression/physics-step bands it flew in. An input without an outcome is not a test
-case, so scoring skips it.
+Each round has two files:
 
-Scoring replays each input with the motor multiplier that round actually flew
-(`FlightTime.OfflineMotorScale`), rather than the 1.0 the estimator has to assume in advance. That
-removes the ±2% thrust randomness, which on a fast round is worth several seconds and otherwise
-buries any model difference.
+- `.solveinput`: written when the round was solved;
+- `.result`: written when it landed. It holds the actual flight time, the sampled flight and target
+  track, stage and group transitions, final range, whether the seeker switched target, the motor
+  roll, and the time-compression and physics-step bands it flew in.
 
-Four kinds of round are excluded, because each is unfair to score rather than merely inaccurate:
+An input without a result is not a test case. Scoring skips it.
 
-- **no arrival** - the round never got there, so there is no flight time to compare against;
-- **retargeted** - the seeker switched ships, so the flight is to one target and the estimate to
-  another;
-- **shared input** - several rounds of one ammunition were solved from a single input, so which
-  round it belonged to is ambiguous;
-- **physics step changed during flight AND the capture predates `StepChanges`** - without the
-  timeline no single offline step reproduces a flight that switched, for example, from 60 Hz to
-  30 Hz. A steady enlarged step has always been scoreable because the lab replays that exact step,
-  and since the timeline exists a round that changed step is scoreable too: the replay flies the
-  changes at the times they happened.
+Scoring replays each input with the motor multiplier that round flew
+(`FlightTime.OfflineMotorScale`), not the 1.0 the estimator must assume. That removes the ±2% thrust
+roll, which on a fast round is worth several seconds.
 
-A round whose target manoeuvred hard after launch is worth excluding by hand too. `SolveInput`
-freezes the target's velocity at launch, so no launch-time estimate could have predicted it.
+These rounds are excluded, because scoring them would be unfair, not just inaccurate:
+
+- **no arrival**: the round never got there, so there is no flight time;
+- **retargeted**: the seeker switched ships, so flight and estimate are to different targets;
+- **shared input**: several rounds of one ammunition share one input, so the owner is ambiguous;
+- **step changed in flight, capture predates `StepChanges`**: with no timeline, no single step
+  reproduces the flight. A steady enlarged step is fine, since the lab replays that step.
+
+Consider excluding by hand a round whose target manoeuvred hard after launch. `SolveInput` freezes
+the target's velocity at launch, so no launch-time estimate could have predicted it.
 
 ## How it works
 
-The lab compiles the mod's own simulation sources rather than a copy of them, so it cannot drift
-from what ships. It supplies its own `Main`, small stubs for the ambient services the solver touches
-(logging, two diagnostic gates, a profiler counter, a clock), and reads the game's real thrust and
-drag helpers out of `Seapower-Scripts.dll` exactly as the mod does.
+The lab compiles the mod's own simulation sources, not a copy, so it cannot drift from what ships.
+It adds its own `Main` and small stubs for the services the solver touches: logging, two diagnostic
+switches, a profiler counter, a clock. It calls the game's real thrust and drag helpers from
+`Seapower-Scripts.dll`, as the mod does.
 
 One substitution is unavoidable. Unity implements `Quaternion.Euler` and `Quaternion.RotateTowards`
-as engine-native calls, which raise `SecurityException` outside the player. `GameMath` routes both
-through wrappers that the `AUTOTOT_OFFLINE` build replaces with managed equivalents; the shipped mod
-still calls Unity. The `Quaternion` struct itself needs no substitute, since its constructor,
-`normalized`, `Dot`, `Angle` and vector-rotation operator are all ordinary managed code.
+as native engine calls, which throw `SecurityException` outside the player. `GameMath` routes both
+through wrappers. The `AUTOTOT_OFFLINE` build swaps in managed versions; the shipped mod still calls
+Unity. The `Quaternion` struct itself needs no substitute: its constructor, `normalized`, `Dot`,
+`Angle` and vector rotation are plain managed code.
 
-Because of that substitution, a sweep is only trustworthy once the lab reproduces the estimate the
-game logged for the same round at the production 0.1 s step. Check that first; it validates the
-replacements and the reconstruction together.
-
-## Launch schedules
-
-`schedule` scores launch timing rather than flight time. It reads a folder of live-test runs
-(AutoTOT's `tools/livetest/runs`), joins each round capture's launch time to its order's registration, and compares two
-predictions of when each round leaves: the coordinator's shot interval and release lead, and a per-round simulation of
-the game's launcher gates (`LaunchSchedule.Simulate` in `LabSchedule.cs`).
-
-    dotnet run -- schedule <runs-dir> [--overhead s] [--last-round-waits] [--last-round-waits-for sys,sys] [--orders]
-
-The error is the recorded minus the predicted launch offset, averaged over a unit's rounds (the last round of a grouped
-salvo). A unit is an order fired alone on its ship's weapon system, or every order that shared that system in the run,
-because the coordinator centres a shared launch clock's rounds as one ripple. Two errors are printed: measured from each
-order's release, which is what moves the time on target, and measured from the unit's own first launch, which separates
-the cadence from the first round's lead. `AUTOTOT_SCHEDULE_CSV=<file>` writes a row per order. FireRate and salvo
-settings come from the installed game's `weapons.ini`.
-
-## Launch and burnout counterfactuals
-
-`AUTOTOT_BURNOUT_SUBSTEPS=1` integrates only the step in which a motor burns out, in physics-tick substeps.
-`AUTOTOT_LAUNCH_PHASE_RECORDED=1` makes `score` replay each round with the recorded end of its Launch state as the
-initial phase.
+Because of that substitution, trust a sweep only once the lab reproduces the estimate the game logged
+for the same round at 0.1 s. Check that first. It validates the substitutes and the reconstruction
+together.
 
 ## The installed game branch
 
-The lab copies the installed game's `Seapower-Scripts.dll` when it builds and calls the game's own thrust and drag
-functions through it, so a lab built while the public branch is installed replays public code. Check before scoring:
+When it builds, the lab copies the installed game's `Seapower-Scripts.dll` and calls the game's
+thrust and drag through it. A lab built while the public branch is installed replays public code.
+Check before scoring:
 
     strings -n 6 bin/Release/net8.0/Seapower-Scripts.dll | grep -c '^EstimateShot$'
 
-It prints 1 for the beta branch. `max-solo-error-below-1s.enrich.py` also reads the installed ammunition files.
+It prints 1 for the beta branch. `max-solo-error-below-1s.enrich.py` also reads the installed
+ammunition files.

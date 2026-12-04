@@ -1,20 +1,18 @@
 # The AutoTOT flight-time model
 
-AutoTOT coordinates missile salvos so they arrive together. That requires knowing, at planning time,
-how long each round will fly, per weapon, per range, per launcher. This folder documents how that
-number is produced.
+AutoTOT makes missile salvos arrive together. To do that it must know, before launch, how long each
+round will fly for a given weapon, range and launcher. This folder explains how that number is made.
 
-The core is a **forward-Euler step integrator** that flies the missile in simulation at a fixed
-0.1 s step, calling the game's own thrust and drag functions through reflection and reproducing the
-guidance state machine the live mover runs. It holds no per-missile constants and does no
-curve fitting: every quantity is a game constant, a field from the ammunition's `.ini`, or a value
-returned by a game method.
+The core is a **forward-Euler step integrator**. It flies the missile in simulation at a fixed 0.1 s
+step. It calls the game's own thrust and drag functions through reflection and copies the guidance
+state machine the live mover runs. There are no per-missile constants and no curve fitting. Every
+input is a game constant, an ammunition `.ini` field, or a value a game method returns.
 
 ## Read in order
 
 | # | file | what it answers |
 |---|---|---|
-| 1 | [Overview](01-overview.md) | why an integrator, the grounding rule, the four-tier fallback chain, when the model declines |
+| 1 | [Overview](01-overview.md) | why an integrator, the no-fitting rule, the fallback chain, when the model declines |
 | 2 | [Parameters & reflection](02-parameters.md) | every `.ini` field read, every game method called, every constant and its derivation |
 | 3 | [Trajectory](03-trajectory.md) | launch geometry, the stage model, pitch command and slew, altitude hold, dive onset |
 | 4 | [Speed](04-speed.md) | thrust and drag, the two speed branches, the vacuum brake, the class taxonomy |
@@ -24,7 +22,7 @@ returned by a game method.
 
 ## At a glance
 
-Estimation is tiered: each tier is tried in turn and the first that returns a usable answer wins:
+Each tier is tried in turn. The first usable answer wins:
 
 | tier | source | used when |
 |---|---|---|

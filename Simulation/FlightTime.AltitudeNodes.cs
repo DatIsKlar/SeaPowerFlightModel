@@ -9,12 +9,13 @@ namespace AutoTOT
     {
         /// <summary>
         /// The game's altitude-node curve for a kinematic or AAW round: <c>MissileSimulator.BuildAltitudeNodes</c>,
-        /// ported line for line from decompiled-beta-new (0.8.6) MissileSimulator.cs:577-714. Game 0.8.7 has the
-        /// same body; 0.9.0 (MissileSimulator.cs:1332-1478) keeps the arithmetic but writes into Unity native
-        /// buffers (<c>FlyoutBuffers</c>), which neither the offline lab nor the solve workers can allocate, so the
-        /// model carries this copy on every build. Operations keep the game's order so the floats come out the same.
-        /// Returns null where the game takes its non-kinematic branch (<c>AppendNonKinematicStages</c>), which the
-        /// model never asks for, and when <c>LoftCap</c> is not bound.
+        /// ported line for line from 0.8.6 (MissileSimulator.cs:577-714). 0.8.7 is the same. 0.9.0
+        /// (MissileSimulator.cs:1332-1478) keeps the arithmetic but writes into Unity native buffers
+        /// (<c>FlyoutBuffers</c>), which neither the lab nor the workers can allocate. So the model uses this copy
+        /// on every build. Operations keep the game's order, so the floats match.
+        ///
+        /// Returns null for the game's non-kinematic branch (<c>AppendNonKinematicStages</c>, never requested),
+        /// and when <c>LoftCap</c> is not bound.
         /// </summary>
         internal static List<Vector2> AltitudeNodes(AmmunitionParameters ap, float launchAlt, float targetAlt,
                                                     float flatDistTotal, float loftAltOverride,

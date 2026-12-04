@@ -3,26 +3,25 @@ using UnityEngine;
 namespace AutoTOT
 {
     /// <summary>
-    /// Small geometry helpers the flight-time setup paths repeat: flattening a vector into the horizontal plane and
-    /// reading an elevation angle off a direction. Worker-safe: pure Mathf and Vector3 arithmetic with no Unity object,
-    /// Time or game-state access (unlike <see cref="TtlCache{TKey,TValue}"/>; see docs/ARCHITECTURE.md "Threading
-    /// contract"). The flattening helpers stay out of the integrator's step loop, because a float expression moved into
-    /// a helper can change an estimate.
+    /// Small geometry helpers for the flight-time setup: flattening a vector to the horizontal plane and reading an
+    /// elevation angle. Worker-safe: plain Mathf and Vector3 arithmetic, no Unity object, Time or game state
+    /// (unlike <see cref="TtlCache{TKey,TValue}"/>; see AutoTOT's docs/ARCHITECTURE.md, "Threading contract").
+    /// The flattening helpers stay out of the step loop, because moving a float expression into a helper can
+    /// change an estimate.
     /// </summary>
     internal static class GameMath
     {
         /// <summary>
-        /// Squared-length floor for treating a flattened vector as having a bearing; the case is a
-        /// near-vertical launch rail, whose flattened forward vector is small but not denormal.
-        /// <see cref="TryFlatDirection"/> rejects at or below it, matching the launch-heading seed; the
-        /// launcher-selection guard tests `&lt;` against it directly. The integrator's 1e-6 guards ask a
-        /// different question (is there a line to the target at all) and stay separate.
+        /// Squared-length floor for a flattened vector to have a bearing. The case is a near-vertical rail, whose
+        /// flattened forward vector is small but not denormal. <see cref="TryFlatDirection"/> rejects at or
+        /// below it, like the launch-heading seed; launcher selection tests `&lt;` directly. The integrator's 1e-6
+        /// guards ask a different question (is there a line to the target at all) and stay separate.
         /// </summary>
         internal const float MinFlatSqrMagnitude = 1e-4f;
 
         /// <summary>
-        /// True when <paramref name="v"/> is a real number. The ascent and descent solvers check their
-        /// reflected game reads with it, since a NaN would propagate silently through every later step.
+        /// True when <paramref name="v"/> is a real number. The ascent and descent solvers check reflected reads
+        /// with it, since a NaN would spread silently through every later step.
         /// </summary>
         internal static bool IsFinite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
 
@@ -34,9 +33,8 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// The horizontal direction of <paramref name="v"/>, normalized. False when the flattened
-        /// vector is too short to carry a bearing (a vertical rail, or a target directly overhead),
-        /// in which case <paramref name="dir"/> is <c>Vector3.zero</c>.
+        /// The horizontal direction of <paramref name="v"/>, normalized. False (and <paramref name="dir"/> zero)
+        /// when the flattened vector is too short for a bearing: a vertical rail, or a target overhead.
         /// </summary>
         internal static bool TryFlatDirection(Vector3 v, out Vector3 dir)
         {
@@ -47,8 +45,8 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Horizontal distance between two points, ignoring altitude. The step loop in FlightTime.Solve.cs
-        /// keeps its own copy, because it needs the intermediate dx and dz for the heading vector.
+        /// Horizontal distance between two points. The step loop keeps its own copy, because it needs dx and dz
+        /// for the heading vector.
         /// </summary>
         internal static float FlatDistance(Vector3 a, Vector3 b)
         {
@@ -57,8 +55,8 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Horizontal distance from a slant range and an altitude difference, clamped at zero because float
-        /// error can push a near-overhead sample slightly negative.
+        /// Horizontal distance from slant range and altitude difference. Clamped at zero, since float error can
+        /// push a near-overhead sample slightly negative.
         /// </summary>
         internal static float FlatFromSlant(float slant, float altDelta)
             => Mathf.Sqrt(Mathf.Max(slant * slant - altDelta * altDelta, 0f));
@@ -68,15 +66,14 @@ namespace AutoTOT
         /// <c>transform.Translate(vel * step, Space.World)</c> once per physics tick, as
         /// <c>Vessel.applyMainThrust</c> does (Vessel.cs:438-443).
         ///
-        /// A Unity position is float32, so each tick's add rounds to the nearest representable value. Within
-        /// one power of two those are evenly spaced, <c>ulp(p) = 2^(floor(log2 |p|) - 23)</c>, so each tick
-        /// moves the coordinate by <c>round(v * step / ulp(p))</c> spacings and the realised rate is that
-        /// times <c>ulp(p) / step</c>. Far enough out, a slow ship's increment rounds to zero and it does not
-        /// move at all.
+        /// A Unity position is float32, so each tick's add rounds to the nearest float. Within one power of two
+        /// floats are evenly spaced, <c>ulp(p) = 2^(floor(log2 |p|) - 23)</c>. So each tick moves the coordinate
+        /// <c>round(v * step / ulp(p))</c> spacings, and the realised rate is that times <c>ulp(p) / step</c>. Far
+        /// enough out, a slow ship's step rounds to zero and it does not move at all.
         ///
-        /// Computed as the game computes it, one float32 add with the difference taken back, so the result carries the
-        /// game's rounding. It holds while the coordinate stays inside one power of two. Returns <paramref name="vel"/>
-        /// unchanged for a non-positive step.
+        /// Computed the game's way (one float32 add, difference taken back), so it carries the game's rounding.
+        /// Valid while the coordinate stays inside one power of two. Returns <paramref name="vel"/> unchanged for
+        /// a non-positive step.
         /// </summary>
         internal static Vector3 TranslateRoundedVelocity(Vector3 pos, Vector3 vel, float step)
         {
@@ -88,17 +85,17 @@ namespace AutoTOT
 
         private static float TranslateRoundedRate(float p, float v, float step)
         {
-            // The casts pin each intermediate to float32, which C# otherwise lets a runtime hold at higher
-            // precision. The subtraction is exact: both operands are within a factor of two.
+            // The casts force each intermediate to float32; C# may otherwise keep higher precision. The
+            // subtraction is exact, since both operands are within a factor of two.
             float inc = (float)(v * step);
             float moved = (float)(p + inc);
             return (float)(moved - p) / step;
         }
 
         /// <summary>
-        /// Pitch from a transform's local euler angles, normalized from 0..360 into -180..180. The game's
-        /// convention makes a climb negative (nose-down positive); callers flip it where they need
-        /// climb-positive. A submarine's hull pitch is <c>Submarine.getPitch()</c>, a different quantity.
+        /// Pitch from a transform's local euler angles, mapped from 0..360 to -180..180. In the game's convention
+        /// a climb is negative (nose-down positive); callers flip it when they need climb-positive. A submarine's
+        /// hull pitch is <c>Submarine.getPitch()</c>, a different value.
         /// </summary>
         internal static float PitchDeg(Transform t)
         {
@@ -107,16 +104,15 @@ namespace AutoTOT
         }
 
         /// <summary>
-        /// Elevation of a unit direction above the horizontal, in degrees. Clamped before the asin, so float
-        /// error outside [-1, 1] gives +/-90 rather than NaN.
+        /// Elevation of a unit direction above horizontal, in degrees. Clamped before asin, so float error
+        /// outside [-1, 1] gives ±90, not NaN.
         /// </summary>
         internal static float ElevationDeg(Vector3 unitDir)
             => Mathf.Asin(Mathf.Clamp(unitDir.y, -1f, 1f)) * Mathf.Rad2Deg;
         /// <summary>
-        /// <c>Quaternion.Euler</c> and <c>Quaternion.RotateTowards</c>, routed through here so the step loop
-        /// can run outside a live Unity engine, where both engine-native calls raise SecurityException. The
-        /// <c>AUTOTOT_OFFLINE</c> build defines managed equivalents; the shipped mod calls Unity. The rest of
-        /// the <c>Quaternion</c> struct is managed code and needs no substitute.
+        /// <c>Quaternion.Euler</c> and <c>Quaternion.RotateTowards</c>, routed through here so the step loop can
+        /// run outside Unity, where both native calls throw SecurityException. The <c>AUTOTOT_OFFLINE</c> build
+        /// defines managed versions; the shipped mod calls Unity. The rest of <c>Quaternion</c> is managed code.
         /// </summary>
         internal static Quaternion QEuler(float xDeg, float yDeg, float zDeg)
         {
@@ -147,14 +143,13 @@ namespace AutoTOT
         internal static Vector3 QEulerAngles(Quaternion q)
         {
 #if AUTOTOT_OFFLINE
-            // Inverse of QEuler's Z, X, Y composition, in Unity's 0..360 range. Diagnostic only: the step
-            // loop's trace reads it for the roll column.
+            // Inverse of QEuler's Z, X, Y order, in Unity's 0..360 range. Diagnostic only (the trace's roll
+            // column).
             float sinX = 2f * (q.w * q.x - q.y * q.z);
             float x, y, z;
             if (Mathf.Abs(sinX) > 0.9999f)
             {
-                // Looking straight up or down, yaw and roll describe the same rotation, so the
-                // convention is to put all of it in yaw.
+                // Straight up or down, yaw and roll are the same rotation; by convention it all goes in yaw.
                 x = Mathf.Sign(sinX) * 90f * Mathf.Deg2Rad;
                 y = Mathf.Atan2(2f * (q.w * q.y + q.x * q.z), 1f - 2f * (q.y * q.y + q.z * q.z));
                 z = 0f;
@@ -194,8 +189,8 @@ namespace AutoTOT
                 a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z);
 
         /// <summary>
-        /// Shortest-arc spherical interpolation, with a linear fallback once the two orientations
-        /// are close enough that sin(theta) stops being a safe divisor.
+        /// Shortest-arc spherical interpolation, with a linear fallback when the two orientations are so close
+        /// that sin(theta) is no longer a safe divisor.
         /// </summary>
         private static Quaternion SlerpUnclamped(Quaternion a, Quaternion b, float t)
         {

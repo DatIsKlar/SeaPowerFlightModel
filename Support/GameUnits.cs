@@ -15,14 +15,13 @@ namespace AutoTOT
         /// <summary>Knots -> metres/second.</summary>
         public const float KnotsToMs = 0.5144447f;
 
-        /// <summary>Unity world units -> feet. The same scale as <see cref="MetersPerUnity"/>,
-        /// kept separately because the altitude and depth paths report in feet throughout, matching
-        /// the game's own cockpit and sonar readouts.</summary>
+        /// <summary>Unity world units -> feet. Same scale as <see cref="MetersPerUnity"/>; separate because
+        /// altitude and depth paths report in feet, like the game's cockpit and sonar readouts.</summary>
         public const float UnityToFeet = 220.47266f;
 
-        /// <summary>Metres to Unity units, as the literal the game itself writes (Aircraft.cs,
-        /// AircraftLoader.cs). One over <see cref="MetersPerUnity"/> to seven digits; kept as the
-        /// game's own value so a conversion copied from the decompile matches it exactly.</summary>
+        /// <summary>Metres to Unity units, the literal the game uses (Aircraft.cs, AircraftLoader.cs). Equals
+        /// 1 / <see cref="MetersPerUnity"/> to seven digits. Kept as the game's value so code copied from the
+        /// decompile matches exactly.</summary>
         public const float UnityPerMetre = 0.0148809375f;
 
         /// <summary>Metres per nautical mile (international definition).</summary>
