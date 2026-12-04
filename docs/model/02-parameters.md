@@ -96,7 +96,7 @@ Each constant is a game value or a property of the integration. None is tuned pe
 | `StallSpeedMultiplier` | 1.1 | intercept-reject threshold against `MinVelocity` |
 | `CloseEnoughDistU` | 3 u | intercept radius for a target without a hull (anything but a surface ship) |
 | `ClassHullHeightPerBeam` | 0.7 | hull height over beam for a size class. No `.ini` declares a height. Two recorded ship colliders give 0.51 and 0.94 |
-| representative hulls | length × beam: `Small` 58.0 × 6.8 m, `SemiSmall` 59.5 × 8.8, `Meager` 38.6 × 7.6, `Medium` 103.0 × 11.8, `SemiLarge` 136.0 × 14.3, `Large` 172.0 × 19.2, `VeryLarge` 250.0 × 31.0; `VeryTiny`, `Tiny` and `VerySmall` take `Small`'s | median `Length` and `Beam` of the vessel `.ini` files declaring each `RCS` class ([§5.3](05-loop.md#53-the-closest-approach-intercept-test)) |
+| representative hulls | length × beam: `Small` 58.0 × 6.8 m, `SemiSmall` 59.5 × 8.8, `Meager` 38.6 × 7.6, `Medium` 103.0 × 11.8, `SemiLarge` 136.0 × 14.3, `Large` 172.0 × 19.2, `VeryLarge` 250.0 × 31.0; `VeryTiny`, `Tiny` and `VerySmall` take `Small`'s | median `Length` and `Beam` of the vessel `.ini` files declaring each `RCS` class ([§5.3](05-loop.md#53-arrival-and-the-returned-time)) |
 | `MinSpeedKn` | 1 kn | mid-flight stall abort |
 | `LookaheadMultiplier`, `MinLookaheadU` | 20 steps, 50 u | lookahead for proportional hold and node following |
 | `EvasiveBoostFraction` | 0.8 | evasive-target speed boost; same as the game's own estimator |

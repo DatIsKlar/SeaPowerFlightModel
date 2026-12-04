@@ -10,7 +10,7 @@ namespace AutoTOT
     /// <summary>
     /// Runs the integration loop on worker threads, so a burst of refreshes does not land on one frame. Setup
     /// runs on the main thread, workers run the pure loop, and only the main thread writes the cache. See
-    /// AutoTOT's docs/ARCHITECTURE.md, "Where the integrator runs".
+    /// AutoTOT's docs/ARCHITECTURE.md, "Threading".
     /// </summary>
     internal static partial class FlightTime
     {

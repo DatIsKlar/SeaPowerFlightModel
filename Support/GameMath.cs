@@ -5,7 +5,7 @@ namespace AutoTOT
     /// <summary>
     /// Small geometry helpers for the flight-time setup: flattening a vector to the horizontal plane and reading an
     /// elevation angle. Worker-safe: plain Mathf and Vector3 arithmetic, no Unity object, Time or game state
-    /// (unlike <see cref="TtlCache{TKey,TValue}"/>; see AutoTOT's docs/ARCHITECTURE.md, "Threading contract").
+    /// (unlike <see cref="TtlCache{TKey,TValue}"/>; see AutoTOT's docs/ARCHITECTURE.md, "Threading").
     /// The flattening helpers stay out of the step loop, because moving a float expression into a helper can
     /// change an estimate.
     /// </summary>

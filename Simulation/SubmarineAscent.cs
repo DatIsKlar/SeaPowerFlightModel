@@ -8,7 +8,7 @@ namespace AutoTOT
     /// How long a submarine takes to reach its weapon's launch depth, by stepping the game's own vertical
     /// model. Ballast and dive planes never act together, and the interlock between them changes the answer
     /// several times over. Pure arithmetic, no Unity access. Equations, measurements and limits:
-    /// docs/model/07-diagnostics.md §7.6.
+    /// docs/model/07-diagnostics.md §7.4.
     /// </summary>
     internal static class SubmarineAscent
     {

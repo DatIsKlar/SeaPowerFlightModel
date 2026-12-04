@@ -20,14 +20,4 @@ input is a game constant, an ammunition `.ini` field, or a value a game method r
 | 6 | [Accuracy](06-accuracy.md) | the accuracy band, why it differs by ammunition class, assumptions and limits |
 | 7 | [Diagnostics](07-diagnostics.md) | every log line the model emits and how to read it |
 
-## At a glance
-
-Each tier is tried in turn. The first usable answer wins:
-
-| tier | source | used when |
-|---|---|---|
-| 1 | **step integrator** | beta branch, thrust handle resolved. Primary for every shot. |
-| 2 | **the game's own estimator** | `MaxRangePrecise`; on the public branch this is tier 1 |
-| 3 | **straight line at max speed** | last resort, never expected to fire |
-
 See also AutoTOT's [`ARCHITECTURE.md`](https://github.com/DatIsKlar/Sea-Power-Auto-Time-on-Target/blob/main/docs/ARCHITECTURE.md) for the mod as a whole.
